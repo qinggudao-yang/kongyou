@@ -69,5 +69,5 @@ export function mockAnswer(question, contextBubbles) {
 
 export const START_BUBBLE = {
   title: "从这里开始",
-  body: "先问「14-16世纪文学」。看完莎士比亚，再问《哈姆雷特》。意义和影响是平级的：问影响时，只拉开《哈姆雷特》那颗泡泡。",
+  body: "先问「14-16世纪文学」。看完再问莎士比亚，然后是《哈姆雷特》。意义和影响平级。",
 };

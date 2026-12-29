@@ -37,7 +37,7 @@ function bubbleById(id) {
 }
 
 function excerpt(text) {
-  return text.replace(/\s+/g, " ").slice(0, 42);
+  return text.replace(/\s+/g, " ").slice(0, 36);
 }
 
 function screenToWorld(sx, sy) {
@@ -122,12 +122,15 @@ function inSafeView(x, y, r) {
 
 function placeNear(sources, r) {
   const origin = sources[0] || { x: 80, y: -20 };
-  const startAngle = sources.length > 1 ? -0.2 : -0.55;
+  const siblingCount = sources[0]?.id ? childrenOf(sources[0].id).length : 0;
+  const angles =
+    siblingCount > 0
+      ? [1.15, -1.15, 1.55, -1.55, 0.75, -0.75, 2.1, -2.1]
+      : [0.08, -0.42, 0.48, -0.85, 0.9, 1.3, -1.3, 3.14];
   let fallback = null;
   for (let ring = 1; ring < 12; ring++) {
-    const dist = 230 + ring * 34;
-    for (let i = 0; i < 12; i++) {
-      const a = startAngle + (i * Math.PI) / 6 + ring * 0.28;
+    const dist = 250 + ring * 28;
+    for (const a of angles) {
       const x = origin.x + Math.cos(a) * dist;
       const y = origin.y + Math.sin(a) * dist;
       if (overlaps(x, y, r)) continue;
@@ -135,13 +138,74 @@ function placeNear(sources, r) {
       if (!fallback) fallback = { x, y };
     }
   }
-  return fallback || { x: origin.x + 260, y: origin.y - 40 };
+  return fallback || { x: origin.x + 280, y: origin.y - 40 };
 }
 
 function keepInView(bubble) {
-  if (inSafeView(bubble.x, bubble.y, bubble.r)) return;
-  state.camera.x = bubble.x;
-  state.camera.y = bubble.y + 40;
+  const ids = new Set([bubble.id, ...chainOf(bubble.id)]);
+  for (const id of [...ids]) {
+    childrenOf(id).forEach((child) => ids.add(child.id));
+  }
+  const nodes = [...ids].map(bubbleById).filter(Boolean);
+  if (nodes.every((node) => inSafeView(node.x, node.y, node.r))) return;
+
+  const rect = viewport.getBoundingClientRect();
+  const dockTop = dock.getBoundingClientRect().top;
+  const padX = 64;
+  const padTop = 86;
+  const padBottom = rect.height - dockTop + 20;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    minX = Math.min(minX, node.x - node.r);
+    minY = Math.min(minY, node.y - node.r);
+    maxX = Math.max(maxX, node.x + node.r);
+    maxY = Math.max(maxY, node.y + node.r);
+  }
+  const fit = Math.min(
+    1,
+    (rect.width - padX * 2) / Math.max(1, maxX - minX),
+    (rect.height - padTop - padBottom) / Math.max(1, maxY - minY)
+  );
+  state.camera.scale = Math.max(MIN_SCALE, Math.min(state.camera.scale, fit));
+  state.camera.x = (minX + maxX) / 2;
+  state.camera.y = (minY + maxY) / 2 + (padBottom - padTop) / (2 * state.camera.scale);
+}
+
+const drawnLinks = new Set();
+
+function rimPoint(from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  return {
+    x: from.x + (dx / dist) * from.r,
+    y: from.y + (dy / dist) * from.r,
+  };
+}
+
+function curveBetween(a, b) {
+  const start = rimPoint(a, b);
+  const end = rimPoint(b, a);
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const bend = Math.min(46, dist * 0.18);
+  const ox = (-dy / dist) * bend;
+  const oy = (dx / dist) * bend;
+  const c1x = start.x + dx * 0.35 + ox;
+  const c1y = start.y + dy * 0.35 + oy;
+  const c2x = end.x - dx * 0.35 + ox;
+  const c2y = end.y - dy * 0.35 + oy;
+  const midX = start.x * 0.125 + c1x * 0.375 + c2x * 0.375 + end.x * 0.125;
+  const midY = start.y * 0.125 + c1y * 0.375 + c2y * 0.375 + end.y * 0.125;
+  return {
+    d: `M${start.x + 4000},${start.y + 4000} C${c1x + 4000},${c1y + 4000} ${c2x + 4000},${c2y + 4000} ${end.x + 4000},${end.y + 4000}`,
+    midX: midX + 4000,
+    midY: midY + 4000,
+  };
 }
 
 function renderLinks() {
@@ -150,14 +214,23 @@ function renderLinks() {
     const a = bubbleById(link.from);
     const b = bubbleById(link.to);
     if (!a || !b) continue;
-    const line = document.createElementNS(SVG_NS, "line");
-    line.setAttribute("x1", String(a.x + 4000));
-    line.setAttribute("y1", String(a.y + 4000));
-    line.setAttribute("x2", String(b.x + 4000));
-    line.setAttribute("y2", String(b.y + 4000));
-    line.setAttribute("stroke", "rgba(198, 214, 228, 0.5)");
-    line.setAttribute("stroke-width", "1.6");
-    linksSvg.appendChild(line);
+    const curve = curveBetween(a, b);
+    const key = `${link.from}->${link.to}`;
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", curve.d);
+    path.setAttribute("pathLength", "1");
+    path.classList.add("link-path");
+    if (!drawnLinks.has(key) && !drag) {
+      path.classList.add("draw");
+      drawnLinks.add(key);
+    }
+    linksSvg.appendChild(path);
+    const dot = document.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("cx", String(curve.midX));
+    dot.setAttribute("cy", String(curve.midY));
+    dot.setAttribute("r", "3.2");
+    dot.classList.add("link-dot");
+    linksSvg.appendChild(dot);
   }
 }
 
@@ -172,6 +245,12 @@ function renderBubbles() {
     el.style.left = `${bubble.x - bubble.r}px`;
     el.style.top = `${bubble.y - bubble.r}px`;
     if (state.selected.has(bubble.id)) el.classList.add("selected");
+    if (bubble.kind !== "ambient") {
+      const mark = document.createElement("span");
+      mark.className = "seal-mark";
+      mark.textContent = bubble.title.replace(/[《》]/g, "").slice(0, 1);
+      el.appendChild(mark);
+    }
     const title = document.createElement("h3");
     title.textContent = bubble.title;
     el.appendChild(title);
