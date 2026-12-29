@@ -93,54 +93,83 @@ body {
   text-align: center;
   padding: 28px 26px 22px;
   color: var(--ink);
-  background:
-    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.96), transparent 36%),
-    radial-gradient(circle at 50% 58%, #fffdf8, #f3eee4);
-  border: 1.7px solid rgba(62, 56, 48, 0.42);
-  box-shadow: 0 12px 30px rgba(70, 58, 42, 0.08);
+  background: transparent;
+  border: none;
   cursor: pointer;
   user-select: none;
   touch-action: none;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.25s ease;
 }
 
-.bubble::after {
-  content: "";
+.bubble-rim {
   position: absolute;
-  inset: 7px;
-  border-radius: 50%;
-  border: 1px solid rgba(62, 56, 48, 0.22);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 12px 18px rgba(70, 58, 42, 0.08));
+}
+
+.rim-fill {
+  fill: #fffdf8;
+  stroke: none;
+}
+
+.rim-outer {
+  fill: none;
+  stroke: rgba(62, 56, 48, 0.42);
+  stroke-width: 1.7;
+}
+
+.rim-inner {
+  fill: none;
+  stroke: rgba(62, 56, 48, 0.22);
+  stroke-width: 1;
+}
+
+.bubble-copy {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   pointer-events: none;
 }
 
 .bubble.ambient {
   opacity: 0.58;
-  background: rgba(255, 253, 248, 0.62);
-  border-color: rgba(62, 56, 48, 0.18);
-  box-shadow: none;
   color: rgba(42, 39, 35, 0.62);
 }
 
-.bubble.ambient::after {
-  inset: 6px;
-  border-color: rgba(62, 56, 48, 0.1);
+.bubble.ambient .rim-fill {
+  fill: rgba(255, 253, 248, 0.72);
 }
 
-.bubble.selected {
-  border-color: var(--cinnabar);
-  box-shadow:
-    0 0 0 3px rgba(194, 58, 46, 0.12),
-    0 12px 28px rgba(70, 58, 42, 0.1);
+.bubble.ambient .rim-outer {
+  stroke: rgba(62, 56, 48, 0.18);
 }
 
-.bubble.selected::after {
-  border-color: rgba(194, 58, 46, 0.28);
+.bubble.ambient .rim-inner {
+  stroke: rgba(62, 56, 48, 0.1);
+}
+
+.bubble.selected .rim-outer {
+  stroke: var(--cinnabar);
+}
+
+.bubble.selected .rim-inner {
+  stroke: rgba(194, 58, 46, 0.28);
 }
 
 .bubble.next-hint {
   opacity: 0.72;
-  border-style: dashed;
-  border-color: rgba(194, 58, 46, 0.45);
+}
+
+.bubble.next-hint .rim-outer {
+  stroke: rgba(194, 58, 46, 0.45);
+  stroke-dasharray: 5 4;
 }
 
 .bubble.spit {
@@ -149,6 +178,7 @@ body {
 
 .bubble .seal-mark {
   position: absolute;
+  z-index: 2;
   top: 22%;
   right: 20%;
   width: 22px;

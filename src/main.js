@@ -1,5 +1,6 @@
 import "./style.css";
 import { mockAnswer, START_BUBBLE } from "./mock.js";
+import { blowFrom, initMotion, rimPath, stepField, syncHome } from "./motion.js";
 
 const viewport = document.getElementById("viewport");
 const world = document.getElementById("world");
@@ -66,6 +67,7 @@ function addBubble(partial) {
     parents: partial.parents || [],
     pinned: false,
   };
+  initMotion(bubble, state.bubbles.length);
   state.bubbles.push(bubble);
   return bubble;
 }
@@ -177,8 +179,16 @@ function fanChildren(parentId) {
     if (!chosen) return;
     kid.x = chosen.x;
     kid.y = chosen.y;
+    syncHome(kid);
     placed.push(kid);
   });
+}
+
+function refitClipped() {
+  const clipped = state.bubbles.find((bubble) => bubble.kind !== "ambient" && !inSafeView(bubble.x, bubble.y, bubble.r));
+  if (!clipped) return;
+  keepInView(clipped);
+  applyCamera();
 }
 
 function keepInView(bubble) {
@@ -187,7 +197,7 @@ function keepInView(bubble) {
     childrenOf(id).forEach((child) => ids.add(child.id));
   }
   const nodes = [...ids].map(bubbleById).filter(Boolean);
-  if (nodes.every((node) => inSafeView(node.x, node.y, node.r))) return;
+  if (nodes.every((node) => inSafeView(node.x, node.y, node.r) && inSafeView(node.hx ?? node.x, node.hy ?? node.y, node.r))) return;
 
   const rect = viewport.getBoundingClientRect();
   const dockTop = dock.getBoundingClientRect().top;
@@ -199,10 +209,16 @@ function keepInView(bubble) {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const node of nodes) {
-    minX = Math.min(minX, node.x - node.r);
-    minY = Math.min(minY, node.y - node.r);
-    maxX = Math.max(maxX, node.x + node.r);
-    maxY = Math.max(maxY, node.y + node.r);
+    const x = node.x;
+    const y = node.y;
+    minX = Math.min(minX, (node.hx ?? node.x) - node.r);
+    minY = Math.min(minY, (node.hy ?? node.y) - node.r);
+    maxX = Math.max(maxX, (node.hx ?? node.x) + node.r);
+    maxY = Math.max(maxY, (node.hy ?? node.y) + node.r);
+    minX = Math.min(minX, x - node.r);
+    minY = Math.min(minY, y - node.r);
+    maxX = Math.max(maxX, x + node.r);
+    maxY = Math.max(maxY, y + node.r);
   }
   const fit = Math.min(
     1,
@@ -285,20 +301,38 @@ function renderBubbles() {
     el.style.left = `${bubble.x - bubble.r}px`;
     el.style.top = `${bubble.y - bubble.r}px`;
     if (state.selected.has(bubble.id)) el.classList.add("selected");
+    const rim = document.createElementNS(SVG_NS, "svg");
+    rim.classList.add("bubble-rim");
+    rim.setAttribute("viewBox", `0 0 ${bubble.r * 2} ${bubble.r * 2}`);
+    rim.setAttribute("aria-hidden", "true");
+    const fill = document.createElementNS(SVG_NS, "path");
+    fill.classList.add("rim-fill");
+    fill.setAttribute("d", rimPath(bubble));
+    const outer = document.createElementNS(SVG_NS, "path");
+    outer.classList.add("rim-outer");
+    outer.setAttribute("d", rimPath(bubble));
+    const inner = document.createElementNS(SVG_NS, "path");
+    inner.classList.add("rim-inner");
+    inner.setAttribute("d", rimPath(bubble, 7));
+    rim.append(fill, outer, inner);
+    el.appendChild(rim);
     if (bubble.kind !== "ambient") {
       const mark = document.createElement("span");
       mark.className = "seal-mark";
       mark.textContent = bubble.title.replace(/[《》]/g, "").slice(0, 1);
       el.appendChild(mark);
     }
+    const copy = document.createElement("div");
+    copy.className = "bubble-copy";
     const title = document.createElement("h3");
     title.textContent = bubble.title;
-    el.appendChild(title);
+    copy.appendChild(title);
     if (bubble.kind !== "ambient") {
       const p = document.createElement("p");
       p.textContent = excerpt(bubble.body);
-      el.appendChild(p);
+      copy.appendChild(p);
     }
+    el.appendChild(copy);
     bubblesEl.appendChild(el);
   }
 }
@@ -456,6 +490,10 @@ viewport.addEventListener("pointerdown", (e) => {
       grabDY: worldPt.y - bubble.y,
     };
     if (e.button === 2) setNextHint(bubble.id, true);
+    for (const id of movingIds) {
+      const moving = bubbleById(id);
+      if (moving) moving.held = true;
+    }
     bubbleEl.setPointerCapture(e.pointerId);
     e.preventDefault();
     return;
@@ -480,8 +518,11 @@ viewport.addEventListener("pointermove", (e) => {
     const worldDy = ny - origin.y;
     for (const id of drag.ids) {
       const b = bubbleById(id);
+      b.px = b.x;
+      b.py = b.y;
       b.x = drag.origins[id].x + worldDx;
       b.y = drag.origins[id].y + worldDy;
+      b.held = true;
       const el = bubblesEl.querySelector(`[data-id="${id}"]`);
       if (el) {
         el.style.left = `${b.x - b.r}px`;
@@ -513,8 +554,16 @@ function endPointer(e) {
       if (current.button === 0 && (current.shift || e.shiftKey)) {
         if (state.selected.has(current.id)) state.selected.delete(current.id);
         else state.selected.add(current.id);
+        for (const id of current.ids) {
+          const heldBubble = bubbleById(id);
+          if (heldBubble) heldBubble.held = false;
+        }
         renderBubbles();
         return;
+      }
+      for (const id of current.ids) {
+        const heldBubble = bubbleById(id);
+        if (heldBubble) heldBubble.held = false;
       }
       if (current.button === 0 && bubble) openReader(bubble);
       return;
@@ -526,15 +575,21 @@ function endPointer(e) {
         const b = bubbleById(id);
         b.x = current.origins[id].x;
         b.y = current.origins[id].y;
+        b.held = false;
+        syncHome(b);
       }
       addContext(ids, mode);
     } else {
       for (const id of current.ids) {
         const b = bubbleById(id);
-        if (b) b.pinned = true;
+        if (!b) continue;
+        b.pinned = true;
+        b.held = false;
+        syncHome(b);
       }
     }
     render();
+    window.setTimeout(refitClipped, 720);
     return;
   }
   if (pan) {
@@ -587,15 +642,48 @@ form.addEventListener("submit", async (e) => {
     state.links.push({ from: parent, to: bubble.id });
     fanChildren(parent);
   }
+  const origin = parents.length ? bubbleById(parents[parents.length - 1]) : { x: bubble.hx, y: bubble.hy + 80 };
+  blowFrom(bubble, origin || { x: bubble.hx, y: bubble.hy + 80 });
   state.context = [];
   state.asking = false;
   keepInView(bubble);
   render();
   const el = bubblesEl.querySelector(`[data-id="${bubble.id}"]`);
   if (el) el.classList.add("spit");
+  window.setTimeout(() => {
+    keepInView(bubble);
+    applyCamera();
+  }, 900);
 });
 
 window.addEventListener("resize", applyCamera);
 
+function paintMotion() {
+  for (const bubble of state.bubbles) {
+    const el = bubblesEl.querySelector(`[data-id="${bubble.id}"]`);
+    if (!el) continue;
+    el.style.left = `${bubble.x - bubble.r}px`;
+    el.style.top = `${bubble.y - bubble.r}px`;
+    const fill = el.querySelector(".rim-fill");
+    const outer = el.querySelector(".rim-outer");
+    const inner = el.querySelector(".rim-inner");
+    if (fill) fill.setAttribute("d", rimPath(bubble));
+    if (outer) outer.setAttribute("d", rimPath(bubble));
+    if (inner) inner.setAttribute("d", rimPath(bubble, 7));
+  }
+}
+
+let lastMotion = performance.now();
+function tickMotion(now) {
+  const dt = Math.min(0.033, (now - lastMotion) / 1000);
+  lastMotion = now;
+  const held = new Set(drag?.ids || []);
+  stepField(state.bubbles, dt, now / 1000, held);
+  paintMotion();
+  renderLinks();
+  requestAnimationFrame(tickMotion);
+}
+
 seed();
 render();
+requestAnimationFrame(tickMotion);
