@@ -1,4 +1,19 @@
+import Matter from "matter-js";
+
 const RIM_COUNT = 18;
+const RESTITUTION = 0.9;
+const FRICTION_AIR = 0.045;
+const HOME_PULL = 0.00009;
+const SWAY = 0.00042;
+
+Matter.Resolver._restingThresh = 0.01;
+
+const engine = Matter.Engine.create({
+  gravity: { x: 0, y: 0, scale: 0 },
+  enableSleeping: false,
+  positionIterations: 12,
+  velocityIterations: 10,
+});
 
 function makeRim(radius) {
   return Array.from({ length: RIM_COUNT }, (_, i) => {
@@ -7,6 +22,26 @@ function makeRim(radius) {
     const y = Math.sin(angle) * radius;
     return { x, y, px: x, py: y, angle };
   });
+}
+
+function makeBody(bubble) {
+  const body = Matter.Bodies.circle(bubble.x, bubble.y, bubble.r, {
+    restitution: RESTITUTION,
+    friction: 0.04,
+    frictionStatic: 0.08,
+    frictionAir: FRICTION_AIR,
+    density: 0.0012,
+    inertia: Infinity,
+    slop: 0,
+  });
+  Matter.Body.setInertia(body, Infinity);
+  Matter.Composite.add(engine.world, body);
+  return body;
+}
+
+function readBody(bubble) {
+  bubble.x = bubble.phys.position.x;
+  bubble.y = bubble.phys.position.y;
 }
 
 export function initMotion(bubble, index = 0) {
@@ -18,6 +53,7 @@ export function initMotion(bubble, index = 0) {
   bubble.held = false;
   bubble.blowing = false;
   bubble.rim = makeRim(bubble.r);
+  bubble.phys = makeBody(bubble);
 }
 
 export function syncHome(bubble) {
@@ -25,17 +61,62 @@ export function syncHome(bubble) {
   bubble.hy = bubble.y;
   bubble.px = bubble.x;
   bubble.py = bubble.y;
+  if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  Matter.Body.setPosition(bubble.phys, { x: bubble.x, y: bubble.y });
+  Matter.Body.setVelocity(bubble.phys, { x: 0, y: 0 });
+  Matter.Body.setAngularVelocity(bubble.phys, 0);
+}
+
+export function holdBubble(bubble, x, y, vx, vy) {
+  bubble.held = true;
+  bubble.px = bubble.x;
+  bubble.py = bubble.y;
+  bubble.x = x;
+  bubble.y = y;
+  if (!bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, true);
+  Matter.Body.setPosition(bubble.phys, { x, y });
+  Matter.Body.setVelocity(bubble.phys, { x: vx, y: vy });
+}
+
+export function clearHold(bubble) {
+  bubble.held = false;
+  if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  Matter.Body.setVelocity(bubble.phys, { x: 0, y: 0 });
+  readBody(bubble);
+}
+
+export function releaseBubble(bubble, velocity) {
+  bubble.held = false;
+  if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  readBody(bubble);
+  bubble.hx = bubble.x;
+  bubble.hy = bubble.y;
+  const vx = velocity?.x ?? 0;
+  const vy = velocity?.y ?? 0;
+  Matter.Body.setVelocity(bubble.phys, { x: vx, y: vy });
+  bubble.px = bubble.x - vx;
+  bubble.py = bubble.y - vy;
 }
 
 export function blowFrom(bubble, origin) {
   bubble.hx = bubble.x;
   bubble.hy = bubble.y;
-  bubble.x = origin.x;
-  bubble.y = origin.y + 16;
-  const dx = bubble.hx - bubble.x;
-  const dy = bubble.hy - bubble.y;
-  bubble.px = bubble.x - dx * 0.02;
-  bubble.py = bubble.y - dy * 0.02 + 0.7;
+  const x = origin.x;
+  const y = origin.y + 16;
+  bubble.x = x;
+  bubble.y = y;
+  const dx = bubble.hx - x;
+  const dy = bubble.hy - y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const speed = Math.min(7.2, dist / 28);
+  if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  Matter.Body.setPosition(bubble.phys, { x, y });
+  Matter.Body.setVelocity(bubble.phys, {
+    x: (dx / dist) * speed,
+    y: (dy / dist) * speed,
+  });
+  bubble.px = x - (dx / dist) * speed;
+  bubble.py = y - (dy / dist) * speed;
   bubble.blowing = true;
   bubble.rim = makeRim(bubble.r * 0.72);
 }
@@ -80,118 +161,100 @@ function dentRim(bubble, others) {
     const dx = other.x - bubble.x;
     const dy = other.y - bubble.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const reach = bubble.r + other.r + 10;
-    if (dist >= reach) continue;
-    const overlap = reach - dist;
+    const gap = dist - (bubble.r + other.r);
+    if (gap > 1.5) continue;
     const nx = dx / dist;
     const ny = dy / dist;
+    const closing = Math.max(
+      0,
+      (other.phys.velocity.x - bubble.phys.velocity.x) * nx +
+        (other.phys.velocity.y - bubble.phys.velocity.y) * ny
+    );
+    const contact = Math.max(0, 1.5 - gap);
+    const push = Math.min(bubble.r * 0.14, contact * 1.1 + closing * 0.35);
+    if (push <= 0) continue;
     for (const point of bubble.rim) {
       const facing = (point.x * nx + point.y * ny) / bubble.r;
       if (facing < 0.28) continue;
-      const push = Math.min(overlap * 0.85, bubble.r * 0.22) * facing;
-      point.x -= nx * push;
-      point.y -= ny * push;
+      point.x -= nx * push * facing;
+      point.y -= ny * push * facing;
     }
   }
 }
 
-export function stepField(bubbles, dt, time, heldIds) {
-  const step = Math.min(dt, 1 / 30);
-  const held = heldIds || new Set();
-  const stiffness = 26;
-  const damping = 3.1;
-  const friction = Math.exp(-damping * step);
-
-  for (const bubble of bubbles) {
-    if (held.has(bubble.id) || bubble.held) {
-      bubble.px = bubble.x;
-      bubble.py = bubble.y;
-      continue;
-    }
-    const vx = (bubble.x - bubble.px) * friction;
-    const vy = (bubble.y - bubble.py) * friction;
-    const swayX = Math.sin(time * 0.33 + bubble.phase) * 380;
-    const swayY = Math.cos(time * 0.27 + bubble.phase * 1.3) * 260 - 70;
-    const ax = stiffness * (bubble.hx - bubble.x) + swayX;
-    const ay = stiffness * (bubble.hy - bubble.y) + swayY;
-    bubble.px = bubble.x;
-    bubble.py = bubble.y;
-    bubble.x += vx + ax * step * step;
-    bubble.y += vy + ay * step * step;
-    if (bubble.blowing && Math.hypot(bubble.x - bubble.hx, bubble.y - bubble.hy) < 16) {
-      bubble.blowing = false;
-    }
-  }
-
-  for (let pass = 0; pass < 3; pass++) {
+function separateLeftover(bubbles, held) {
+  for (let pass = 0; pass < 4; pass++) {
     for (let i = 0; i < bubbles.length; i++) {
       const a = bubbles[i];
       for (let j = i + 1; j < bubbles.length; j++) {
         const b = bubbles[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const min = a.r + b.r + 8;
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= min * min || d2 < 1e-6) continue;
-        const dist = Math.sqrt(d2);
-        const overlap = min - dist;
+        const dx = b.phys.position.x - a.phys.position.x;
+        const dy = b.phys.position.y - a.phys.position.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const overlap = a.r + b.r - dist;
+        if (overlap <= 0.05) continue;
         const nx = dx / dist;
         const ny = dy / dist;
-        const aHeld = held.has(a.id) || a.held;
-        const bHeld = held.has(b.id) || b.held;
+        const aHeld = held.has(a.id) || a.held || a.phys.isStatic;
+        const bHeld = held.has(b.id) || b.held || b.phys.isStatic;
         if (aHeld && bHeld) continue;
-        const ma = a.r * a.r;
-        const mb = b.r * b.r;
-        let wa = aHeld ? 0 : mb / (ma + mb);
-        let wb = bHeld ? 0 : ma / (ma + mb);
-        if (aHeld) wb = 1;
-        if (bHeld) wa = 1;
-        // Separate gently, and carry previous position with the correction so the shove does not become a launch.
-        const give = aHeld || bHeld ? 0.16 : 0.38;
-        const aMove = overlap * wa * give;
-        const bMove = overlap * wb * give;
-        a.x -= nx * aMove;
-        a.y -= ny * aMove;
-        a.px -= nx * aMove;
-        a.py -= ny * aMove;
-        b.x += nx * bMove;
-        b.y += ny * bMove;
-        b.px += nx * bMove;
-        b.py += ny * bMove;
-
-        const rvx = b.x - b.px - (a.x - a.px);
-        const rvy = b.y - b.py - (a.y - a.py);
-        const closing = rvx * nx + rvy * ny;
-        if (closing < 0) {
-          const impulse = -closing * 0.28;
-          if (!aHeld) {
-            a.px += nx * impulse * wa;
-            a.py += ny * impulse * wa;
-          }
-          if (!bHeld) {
-            b.px -= nx * impulse * wb;
-            b.py -= ny * impulse * wb;
-          }
+        const ma = aHeld ? Infinity : a.phys.mass;
+        const mb = bHeld ? Infinity : b.phys.mass;
+        const wa = aHeld ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
+        const wb = bHeld ? 0 : ma === Infinity ? 1 : ma / (ma + mb);
+        if (!aHeld) {
+          Matter.Body.setPosition(a.phys, {
+            x: a.phys.position.x - nx * overlap * wa,
+            y: a.phys.position.y - ny * overlap * wa,
+          });
+        }
+        if (!bHeld) {
+          Matter.Body.setPosition(b.phys, {
+            x: b.phys.position.x + nx * overlap * wb,
+            y: b.phys.position.y + ny * overlap * wb,
+          });
         }
       }
     }
   }
+}
 
-  const pressing = bubbles.some((bubble) => held.has(bubble.id) || bubble.held);
+function applyDrift(bubble, time) {
+  const body = bubble.phys;
+  const swayX = Math.sin(time * 0.7 + bubble.phase) * SWAY * body.mass;
+  const swayY = (Math.cos(time * 0.55 + bubble.phase * 1.3) - 0.25) * SWAY * body.mass;
+  Matter.Body.applyForce(body, body.position, {
+    x: (bubble.hx - body.position.x) * HOME_PULL * body.mass + swayX,
+    y: (bubble.hy - body.position.y) * HOME_PULL * body.mass + swayY,
+  });
+}
+
+export function stepField(bubbles, dt, time, heldIds) {
+  const held = heldIds || new Set();
+  const stepMs = Math.min(Math.max(dt, 1 / 120), 1 / 30) * 1000;
+
   for (const bubble of bubbles) {
-    if (pressing && !(held.has(bubble.id) || bubble.held) && !bubble.blowing) {
-      const dx = bubble.x - bubble.hx;
-      const dy = bubble.y - bubble.hy;
-      const dist = Math.hypot(dx, dy);
-      const maxYield = 42;
-      if (dist > maxYield) {
-        const nx = bubble.x;
-        const ny = bubble.y;
-        bubble.x = bubble.hx + (dx / dist) * maxYield;
-        bubble.y = bubble.hy + (dy / dist) * maxYield;
-        bubble.px += bubble.x - nx;
-        bubble.py += bubble.y - ny;
-      }
+    const body = bubble.phys;
+    const isHeld = held.has(bubble.id) || bubble.held;
+    if (isHeld) {
+      if (!body.isStatic) Matter.Body.setStatic(body, true);
+      Matter.Body.setPosition(body, { x: bubble.x, y: bubble.y });
+      const vx = bubble.x - bubble.px;
+      const vy = bubble.y - bubble.py;
+      Matter.Body.setVelocity(body, { x: vx, y: vy });
+      continue;
+    }
+    if (body.isStatic) Matter.Body.setStatic(body, false);
+    applyDrift(bubble, time);
+  }
+
+  Matter.Engine.update(engine, stepMs);
+  separateLeftover(bubbles, held);
+
+  for (const bubble of bubbles) {
+    if (!(held.has(bubble.id) || bubble.held)) readBody(bubble);
+    if (bubble.blowing && Math.hypot(bubble.x - bubble.hx, bubble.y - bubble.hy) < 18) {
+      bubble.blowing = false;
     }
     stepRim(bubble, time);
     dentRim(bubble, bubbles);
@@ -213,4 +276,8 @@ export function rimPath(bubble, inset = 0) {
     else d += `Q${(cx + point.x * scale).toFixed(2)},${(cy + point.y * scale).toFixed(2)} ${mx.toFixed(2)},${my.toFixed(2)}`;
   }
   return `${d}Z`;
+}
+
+export function contactGap(a, b) {
+  return Math.hypot(b.x - a.x, b.y - a.y) - (a.r + b.r);
 }

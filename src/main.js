@@ -1,6 +1,6 @@
 import "./style.css";
 import { mockAnswer, START_BUBBLE } from "./mock.js";
-import { blowFrom, initMotion, rimPath, stepField, syncHome } from "./motion.js";
+import { blowFrom, clearHold, holdBubble, initMotion, releaseBubble, rimPath, stepField, syncHome } from "./motion.js";
 
 const viewport = document.getElementById("viewport");
 const world = document.getElementById("world");
@@ -516,13 +516,18 @@ viewport.addEventListener("pointermove", (e) => {
     const origin = drag.origins[drag.id];
     const worldDx = nx - origin.x;
     const worldDy = ny - origin.y;
+    const now = performance.now();
+    const moveDt = Math.max(0.008, (now - (drag.lastMoveAt || now)) / 1000);
+    drag.lastMoveAt = now;
     for (const id of drag.ids) {
       const b = bubbleById(id);
-      b.px = b.x;
-      b.py = b.y;
-      b.x = drag.origins[id].x + worldDx;
-      b.y = drag.origins[id].y + worldDy;
-      b.held = true;
+      const x = drag.origins[id].x + worldDx;
+      const y = drag.origins[id].y + worldDy;
+      const vx = Math.max(-28, Math.min(28, (x - b.x) / moveDt / 60));
+      const vy = Math.max(-28, Math.min(28, (y - b.y) / moveDt / 60));
+      holdBubble(b, x, y, vx, vy);
+      b.dragVx = vx;
+      b.dragVy = vy;
       const el = bubblesEl.querySelector(`[data-id="${id}"]`);
       if (el) {
         el.style.left = `${b.x - b.r}px`;
@@ -556,14 +561,14 @@ function endPointer(e) {
         else state.selected.add(current.id);
         for (const id of current.ids) {
           const heldBubble = bubbleById(id);
-          if (heldBubble) heldBubble.held = false;
+          if (heldBubble) clearHold(heldBubble);
         }
         renderBubbles();
         return;
       }
       for (const id of current.ids) {
         const heldBubble = bubbleById(id);
-        if (heldBubble) heldBubble.held = false;
+        if (heldBubble) clearHold(heldBubble);
       }
       if (current.button === 0 && bubble) openReader(bubble);
       return;
@@ -575,17 +580,16 @@ function endPointer(e) {
         const b = bubbleById(id);
         b.x = current.origins[id].x;
         b.y = current.origins[id].y;
-        b.held = false;
         syncHome(b);
       }
       addContext(ids, mode);
     } else {
+      const flicked = performance.now() - (current.lastMoveAt || 0) < 90;
       for (const id of current.ids) {
         const b = bubbleById(id);
         if (!b) continue;
         b.pinned = true;
-        b.held = false;
-        syncHome(b);
+        releaseBubble(b, flicked ? { x: b.dragVx || 0, y: b.dragVy || 0 } : { x: 0, y: 0 });
       }
     }
     render();
@@ -678,6 +682,16 @@ function tickMotion(now) {
   const dt = Math.min(0.033, (now - lastMotion) / 1000);
   lastMotion = now;
   const held = new Set(drag?.ids || []);
+  if (drag && performance.now() - (drag.lastMoveAt || 0) > 32) {
+    for (const id of drag.ids) {
+      const bubble = bubbleById(id);
+      if (!bubble) continue;
+      bubble.px = bubble.x;
+      bubble.py = bubble.y;
+      bubble.dragVx = 0;
+      bubble.dragVy = 0;
+    }
+  }
   stepField(state.bubbles, dt, now / 1000, held);
   paintMotion();
   renderLinks();
