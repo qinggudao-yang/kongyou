@@ -64,6 +64,7 @@ function addBubble(partial) {
     r: partial.r || 118,
     kind: partial.kind || "answer",
     parents: partial.parents || [],
+    pinned: false,
   };
   state.bubbles.push(bubble);
   return bubble;
@@ -141,6 +142,45 @@ function placeNear(sources, r) {
   return fallback || { x: origin.x + 280, y: origin.y - 40 };
 }
 
+function fanChildren(parentId) {
+  const parent = bubbleById(parentId);
+  if (!parent) return;
+  const kids = childrenOf(parentId);
+  if (kids.length < 2 || kids.some((kid) => kid.pinned)) return;
+
+  const grand = parent.parents.map(bubbleById).find(Boolean);
+  const axis = grand ? Math.atan2(parent.y - grand.y, parent.x - grand.x) : 0;
+  const spreads =
+    kids.length === 2
+      ? [-0.98, 0.98]
+      : kids.map((_, i) => ((i / (kids.length - 1)) * 2 - 1) * 1.2);
+
+  const moving = new Set(kids.map((kid) => kid.id));
+  const placed = [];
+  kids.forEach((kid, i) => {
+    const gap = parent.r + kid.r + 52;
+    let chosen = null;
+    for (const extra of [0, 40, 84, 130]) {
+      const angle = axis + spreads[i];
+      const x = parent.x + Math.cos(angle) * (gap + extra);
+      const y = parent.y + Math.sin(angle) * (gap + extra);
+      const blocked = state.bubbles.some((other) => {
+        if (moving.has(other.id)) return false;
+        return Math.hypot(other.x - x, other.y - y) < other.r + kid.r + 28;
+      });
+      const clash = placed.some((other) => Math.hypot(other.x - x, other.y - y) < other.r + kid.r + 28);
+      if (!blocked && !clash) {
+        chosen = { x, y };
+        break;
+      }
+    }
+    if (!chosen) return;
+    kid.x = chosen.x;
+    kid.y = chosen.y;
+    placed.push(kid);
+  });
+}
+
 function keepInView(bubble) {
   const ids = new Set([bubble.id, ...chainOf(bubble.id)]);
   for (const id of [...ids]) {
@@ -151,7 +191,7 @@ function keepInView(bubble) {
 
   const rect = viewport.getBoundingClientRect();
   const dockTop = dock.getBoundingClientRect().top;
-  const padX = 64;
+  const padX = 88;
   const padTop = 86;
   const padBottom = rect.height - dockTop + 20;
   let minX = Infinity;
@@ -488,6 +528,11 @@ function endPointer(e) {
         b.y = current.origins[id].y;
       }
       addContext(ids, mode);
+    } else {
+      for (const id of current.ids) {
+        const b = bubbleById(id);
+        if (b) b.pinned = true;
+      }
     }
     render();
     return;
@@ -540,6 +585,7 @@ form.addEventListener("submit", async (e) => {
   });
   for (const parent of parents) {
     state.links.push({ from: parent, to: bubble.id });
+    fanChildren(parent);
   }
   state.context = [];
   state.asking = false;
