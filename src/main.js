@@ -1,0 +1,476 @@
+import "./style.css";
+import { mockAnswer, START_BUBBLE } from "./mock.js";
+
+const viewport = document.getElementById("viewport");
+const world = document.getElementById("world");
+const linksSvg = document.getElementById("links");
+const bubblesEl = document.getElementById("bubbles");
+const dock = document.getElementById("dock");
+const chipsEl = document.getElementById("chips");
+const form = document.getElementById("ask-form");
+const input = document.getElementById("ask-input");
+const reader = document.getElementById("reader");
+const readerAsk = document.getElementById("reader-ask");
+const readerTitle = document.getElementById("reader-title");
+const readerBody = document.getElementById("reader-body");
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MIN_SCALE = 0.18;
+const MAX_SCALE = 4.2;
+
+const state = {
+  bubbles: [],
+  links: [],
+  context: [],
+  selected: new Set(),
+  camera: { x: 0, y: 0, scale: 1 },
+  nextId: 1,
+  asking: false,
+};
+
+function uid() {
+  return `b${state.nextId++}`;
+}
+
+function bubbleById(id) {
+  return state.bubbles.find((b) => b.id === id);
+}
+
+function excerpt(text) {
+  return text.replace(/\s+/g, " ").slice(0, 42);
+}
+
+function screenToWorld(sx, sy) {
+  const rect = viewport.getBoundingClientRect();
+  const x = (sx - rect.left - rect.width / 2) / state.camera.scale + state.camera.x;
+  const y = (sy - rect.top - rect.height / 2) / state.camera.scale + state.camera.y;
+  return { x, y };
+}
+
+function applyCamera() {
+  const rect = viewport.getBoundingClientRect();
+  const { x, y, scale } = state.camera;
+  world.style.transform = `translate(${rect.width / 2}px, ${rect.height / 2}px) scale(${scale}) translate(${-x}px, ${-y}px)`;
+}
+
+function addBubble(partial) {
+  const bubble = {
+    id: uid(),
+    title: partial.title,
+    body: partial.body,
+    question: partial.question || "",
+    x: partial.x,
+    y: partial.y,
+    r: partial.r || 118,
+    kind: partial.kind || "answer",
+    parents: partial.parents || [],
+  };
+  state.bubbles.push(bubble);
+  return bubble;
+}
+
+function childrenOf(id) {
+  return state.bubbles.filter((b) => b.parents.includes(id));
+}
+
+function chainOf(id) {
+  const order = [];
+  const seen = new Set();
+  function walk(cur) {
+    if (!cur || seen.has(cur)) return;
+    seen.add(cur);
+    const bubble = bubbleById(cur);
+    if (!bubble) return;
+    bubble.parents.forEach(walk);
+    order.push(cur);
+  }
+  walk(id);
+  return order;
+}
+
+function contextBubbles() {
+  const ids = [];
+  const seen = new Set();
+  for (const item of state.context) {
+    const list = item.mode === "chain" ? chainOf(item.id) : [item.id];
+    for (const id of list) {
+      if (!seen.has(id) && bubbleById(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+  }
+  return ids.map(bubbleById);
+}
+
+function overlaps(x, y, r, ignoreId) {
+  return state.bubbles.some((b) => {
+    if (b.id === ignoreId) return false;
+    const dx = b.x - x;
+    const dy = b.y - y;
+    return Math.hypot(dx, dy) < b.r + r + 28;
+  });
+}
+
+function inSafeView(x, y, r) {
+  const rect = viewport.getBoundingClientRect();
+  const sx = (x - state.camera.x) * state.camera.scale + rect.width / 2;
+  const sy = (y - state.camera.y) * state.camera.scale + rect.height / 2;
+  const dockTop = dock.getBoundingClientRect().top;
+  return sx > r + 28 && sx < rect.width - r - 28 && sy > r + 78 && sy < dockTop - r - 18;
+}
+
+function placeNear(sources, r) {
+  const origin = sources[0] || { x: 80, y: -20 };
+  const startAngle = sources.length > 1 ? -0.2 : -0.55;
+  let fallback = null;
+  for (let ring = 1; ring < 12; ring++) {
+    const dist = 230 + ring * 34;
+    for (let i = 0; i < 12; i++) {
+      const a = startAngle + (i * Math.PI) / 6 + ring * 0.28;
+      const x = origin.x + Math.cos(a) * dist;
+      const y = origin.y + Math.sin(a) * dist;
+      if (overlaps(x, y, r)) continue;
+      if (inSafeView(x, y, r)) return { x, y };
+      if (!fallback) fallback = { x, y };
+    }
+  }
+  return fallback || { x: origin.x + 260, y: origin.y - 40 };
+}
+
+function keepInView(bubble) {
+  if (inSafeView(bubble.x, bubble.y, bubble.r)) return;
+  state.camera.x = bubble.x;
+  state.camera.y = bubble.y + 40;
+}
+
+function renderLinks() {
+  linksSvg.replaceChildren();
+  for (const link of state.links) {
+    const a = bubbleById(link.from);
+    const b = bubbleById(link.to);
+    if (!a || !b) continue;
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", String(a.x + 4000));
+    line.setAttribute("y1", String(a.y + 4000));
+    line.setAttribute("x2", String(b.x + 4000));
+    line.setAttribute("y2", String(b.y + 4000));
+    line.setAttribute("stroke", "rgba(198, 214, 228, 0.5)");
+    line.setAttribute("stroke-width", "1.6");
+    linksSvg.appendChild(line);
+  }
+}
+
+function renderBubbles() {
+  bubblesEl.replaceChildren();
+  for (const bubble of state.bubbles) {
+    const el = document.createElement("article");
+    el.className = `bubble ${bubble.kind === "ambient" ? "ambient" : ""}`;
+    el.dataset.id = bubble.id;
+    el.style.width = `${bubble.r * 2}px`;
+    el.style.height = `${bubble.r * 2}px`;
+    el.style.left = `${bubble.x - bubble.r}px`;
+    el.style.top = `${bubble.y - bubble.r}px`;
+    if (state.selected.has(bubble.id)) el.classList.add("selected");
+    const title = document.createElement("h3");
+    title.textContent = bubble.title;
+    el.appendChild(title);
+    if (bubble.kind !== "ambient") {
+      const p = document.createElement("p");
+      p.textContent = excerpt(bubble.body);
+      el.appendChild(p);
+    }
+    bubblesEl.appendChild(el);
+  }
+}
+
+function renderChips() {
+  chipsEl.replaceChildren();
+  for (const item of state.context) {
+    const bubble = bubbleById(item.id);
+    if (!bubble) continue;
+    const chip = document.createElement("span");
+    chip.className = `chip ${item.mode === "chain" ? "chain" : ""}`;
+    const label =
+      item.mode === "chain"
+        ? `${chainOf(item.id)
+            .map((id) => bubbleById(id)?.title)
+            .filter(Boolean)
+            .join(" → ")}`
+        : bubble.title;
+    chip.append(label);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "去掉");
+    close.textContent = "×";
+    close.addEventListener("click", () => {
+      state.context = state.context.filter((c) => !(c.id === item.id && c.mode === item.mode));
+      renderChips();
+    });
+    chip.appendChild(close);
+    chipsEl.appendChild(chip);
+  }
+}
+
+function render() {
+  applyCamera();
+  renderLinks();
+  renderBubbles();
+  renderChips();
+}
+
+function openReader(bubble) {
+  readerAsk.textContent = bubble.question ? `问：${bubble.question}` : "";
+  readerTitle.textContent = bubble.title;
+  readerBody.replaceChildren();
+  bubble.body.split(/\n\n+/).forEach((para) => {
+    const p = document.createElement("p");
+    p.textContent = para;
+    readerBody.appendChild(p);
+  });
+  reader.hidden = false;
+  dock.hidden = true;
+}
+
+function closeReader() {
+  reader.hidden = true;
+  dock.hidden = false;
+}
+
+function addContext(ids, mode) {
+  for (const id of ids) {
+    if (!bubbleById(id)) continue;
+    if (state.context.some((c) => c.id === id && c.mode === mode)) continue;
+    state.context.push({ id, mode });
+  }
+  renderChips();
+}
+
+function overDock(sx, sy) {
+  const r = dock.getBoundingClientRect();
+  return sx >= r.left && sx <= r.right && sy >= r.top && sy <= r.bottom;
+}
+
+function setNextHint(id, on) {
+  const kids = new Set(childrenOf(id).map((b) => b.id));
+  bubblesEl.querySelectorAll(".bubble").forEach((el) => {
+    el.classList.toggle("next-hint", on && kids.has(el.dataset.id));
+  });
+}
+
+function seed() {
+  addBubble({
+    title: START_BUBBLE.title,
+    body: START_BUBBLE.body,
+    x: -220,
+    y: -80,
+    r: 132,
+    kind: "start",
+  });
+  const ambients = [
+    ["无声处", 260, -280, 78],
+    ["环球剧场", 340, -20, 92],
+    ["旧故事", -430, 160, 86],
+    ["分流", -40, 210, 74],
+    ["方言", -620, -40, 70],
+    ["远处", 520, 240, 64],
+  ];
+  for (const [title, x, y, r] of ambients) {
+    addBubble({
+      title,
+      body: title,
+      x,
+      y,
+      r,
+      kind: "ambient",
+    });
+  }
+}
+
+let pan = null;
+let drag = null;
+
+viewport.addEventListener("contextmenu", (e) => e.preventDefault());
+
+viewport.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    const before = screenToWorld(e.clientX, e.clientY);
+    const factor = Math.exp(-e.deltaY * 0.0032);
+    const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, state.camera.scale * factor));
+    state.camera.scale = next;
+    const after = screenToWorld(e.clientX, e.clientY);
+    state.camera.x += before.x - after.x;
+    state.camera.y += before.y - after.y;
+    applyCamera();
+  },
+  { passive: false }
+);
+
+viewport.addEventListener("pointerdown", (e) => {
+  if (e.target.closest(".dock, .reader, .brand, .hint")) return;
+  const bubbleEl = e.target.closest(".bubble");
+  if (bubbleEl) {
+    const bubble = bubbleById(bubbleEl.dataset.id);
+    if (!bubble) return;
+    const worldPt = screenToWorld(e.clientX, e.clientY);
+    const movingIds =
+      e.button === 0 && state.selected.has(bubble.id) && state.selected.size > 1
+        ? [...state.selected]
+        : [bubble.id];
+    drag = {
+      id: bubble.id,
+      ids: movingIds,
+      button: e.button,
+      shift: e.shiftKey,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      origins: Object.fromEntries(
+        movingIds.map((id) => {
+          const b = bubbleById(id);
+          return [id, { x: b.x, y: b.y }];
+        })
+      ),
+      grabDX: worldPt.x - bubble.x,
+      grabDY: worldPt.y - bubble.y,
+    };
+    if (e.button === 2) setNextHint(bubble.id, true);
+    bubbleEl.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    return;
+  }
+
+  if (e.button !== 0) return;
+  pan = { x: e.clientX, y: e.clientY, cx: state.camera.x, cy: state.camera.y };
+  viewport.classList.add("panning");
+  viewport.setPointerCapture(e.pointerId);
+});
+
+viewport.addEventListener("pointermove", (e) => {
+  if (drag) {
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.hypot(dx, dy) > 5) drag.moved = true;
+    const worldPt = screenToWorld(e.clientX, e.clientY);
+    const nx = worldPt.x - drag.grabDX;
+    const ny = worldPt.y - drag.grabDY;
+    const origin = drag.origins[drag.id];
+    const worldDx = nx - origin.x;
+    const worldDy = ny - origin.y;
+    for (const id of drag.ids) {
+      const b = bubbleById(id);
+      b.x = drag.origins[id].x + worldDx;
+      b.y = drag.origins[id].y + worldDy;
+      const el = bubblesEl.querySelector(`[data-id="${id}"]`);
+      if (el) {
+        el.style.left = `${b.x - b.r}px`;
+        el.style.top = `${b.y - b.r}px`;
+      }
+    }
+    renderLinks();
+    const hot = overDock(e.clientX, e.clientY);
+    dock.classList.toggle("hot", hot);
+    viewport.classList.toggle("dropping", hot);
+    return;
+  }
+  if (pan) {
+    state.camera.x = pan.cx - (e.clientX - pan.x) / state.camera.scale;
+    state.camera.y = pan.cy - (e.clientY - pan.y) / state.camera.scale;
+    applyCamera();
+  }
+});
+
+function endPointer(e) {
+  dock.classList.remove("hot");
+  viewport.classList.remove("dropping");
+  if (drag) {
+    const current = drag;
+    drag = null;
+    setNextHint(current.id, false);
+    const bubble = bubbleById(current.id);
+    if (!current.moved) {
+      if (current.button === 0 && (current.shift || e.shiftKey)) {
+        if (state.selected.has(current.id)) state.selected.delete(current.id);
+        else state.selected.add(current.id);
+        renderBubbles();
+        return;
+      }
+      if (current.button === 0 && bubble) openReader(bubble);
+      return;
+    }
+    if (overDock(e.clientX, e.clientY)) {
+      const mode = current.button === 2 ? "chain" : "single";
+      const ids = current.button === 2 ? [current.id] : current.ids;
+      for (const id of current.ids) {
+        const b = bubbleById(id);
+        b.x = current.origins[id].x;
+        b.y = current.origins[id].y;
+      }
+      addContext(ids, mode);
+    }
+    render();
+    return;
+  }
+  if (pan) {
+    pan = null;
+    viewport.classList.remove("panning");
+  }
+}
+
+viewport.addEventListener("pointerup", endPointer);
+viewport.addEventListener("pointercancel", endPointer);
+
+reader.addEventListener("click", (e) => {
+  if (e.target === reader) closeReader();
+});
+document.getElementById("reader-close").addEventListener("click", closeReader);
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeReader();
+});
+
+document.querySelectorAll(".try button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    input.value = btn.dataset.q;
+    input.focus();
+  });
+});
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = input.value.trim();
+  if (!question || state.asking) return;
+  state.asking = true;
+  const sources = contextBubbles();
+  input.value = "";
+  const reply = mockAnswer(question, sources);
+  await new Promise((r) => setTimeout(r, 520));
+  const r = 124;
+  const pos = placeNear(sources.length ? sources : [{ x: 40, y: -20 }], r);
+  const parents = sources.filter((b) => b.kind !== "ambient").map((b) => b.id);
+  const bubble = addBubble({
+    title: reply.title,
+    body: reply.body,
+    question,
+    x: pos.x,
+    y: pos.y,
+    r,
+    kind: "answer",
+    parents,
+  });
+  for (const parent of parents) {
+    state.links.push({ from: parent, to: bubble.id });
+  }
+  state.context = [];
+  state.asking = false;
+  keepInView(bubble);
+  render();
+  const el = bubblesEl.querySelector(`[data-id="${bubble.id}"]`);
+  if (el) el.classList.add("spit");
+});
+
+window.addEventListener("resize", applyCamera);
+
+seed();
+render();
