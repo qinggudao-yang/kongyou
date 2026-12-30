@@ -14,6 +14,7 @@ const reader = document.getElementById("reader");
 const readerAsk = document.getElementById("reader-ask");
 const readerTitle = document.getElementById("reader-title");
 const readerBody = document.getElementById("reader-body");
+const readerClose = document.getElementById("reader-close");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MIN_SCALE = 0.18;
@@ -189,7 +190,7 @@ function fanChildren(parentId) {
 }
 
 function refitClipped() {
-  if (drag || pan) {
+  if (drag || pan || !reader.hidden) {
     window.setTimeout(refitClipped, 240);
     return;
   }
@@ -238,6 +239,10 @@ function fitNodes(nodes) {
 }
 
 function keepInView(bubble) {
+  if (!reader.hidden) {
+    window.setTimeout(() => keepInView(bubble), 240);
+    return;
+  }
   const ids = new Set([bubble.id, ...chainOf(bubble.id)]);
   for (const id of [...ids]) {
     childrenOf(id).forEach((child) => ids.add(child.id));
@@ -457,7 +462,43 @@ function render() {
   renderChips();
 }
 
+let readingSnap = null;
+
+function snapshotCanvas() {
+  return {
+    camera: { ...state.camera },
+    bubbles: state.bubbles.map((bubble) => ({
+      id: bubble.id,
+      x: bubble.x,
+      y: bubble.y,
+      hx: bubble.hx,
+      hy: bubble.hy,
+      swell: bubble.swell,
+      blowAge: bubble.blowAge,
+      blowing: bubble.blowing,
+    })),
+  };
+}
+
+function restoreCanvas(snap) {
+  if (!snap) return;
+  state.camera = { ...snap.camera };
+  for (const item of snap.bubbles) {
+    const bubble = bubbleById(item.id);
+    if (!bubble) continue;
+    bubble.x = item.x;
+    bubble.y = item.y;
+    bubble.swell = item.swell;
+    bubble.blowAge = item.blowAge;
+    bubble.blowing = item.blowing;
+    syncHome(bubble);
+    bubble.hx = item.hx;
+    bubble.hy = item.hy;
+  }
+}
+
 function openReader(bubble) {
+  readingSnap = snapshotCanvas();
   readerAsk.textContent = bubble.question ? `问：${bubble.question}` : "";
   readerTitle.textContent = bubble.title;
   readerBody.replaceChildren();
@@ -466,13 +507,19 @@ function openReader(bubble) {
     p.textContent = para;
     readerBody.appendChild(p);
   });
+  readerBody.scrollTop = 0;
   reader.hidden = false;
   dock.hidden = true;
+  readerClose.focus();
 }
 
 function closeReader() {
+  if (reader.hidden) return;
   reader.hidden = true;
   dock.hidden = false;
+  restoreCanvas(readingSnap);
+  readingSnap = null;
+  render();
 }
 
 function addContext(ids, mode) {
@@ -733,10 +780,17 @@ window.addEventListener("pointercancel", cancelPointer);
 reader.addEventListener("click", (e) => {
   if (e.target === reader) closeReader();
 });
-document.getElementById("reader-close").addEventListener("click", closeReader);
+readerClose.addEventListener("click", closeReader);
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeReader();
 });
+reader.addEventListener(
+  "wheel",
+  (e) => {
+    e.stopPropagation();
+  },
+  { passive: true }
+);
 
 document.querySelectorAll(".try button").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -838,7 +892,7 @@ function tickMotion(now) {
       bubble.dragVy = 0;
     }
   }
-  stepField(state.bubbles, dt, now / 1000, held);
+  if (reader.hidden) stepField(state.bubbles, dt, now / 1000, held);
   paintMotion();
   renderLinks();
   requestAnimationFrame(tickMotion);
