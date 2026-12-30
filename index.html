@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>泡泡</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div id="viewport">
+        <div id="world">
+          <svg id="links" aria-hidden="true"></svg>
+          <div id="bubbles"></div>
+        </div>
+      </div>
+
+      <header class="brand">
+        <div class="brand-row">
+          <h1>泡泡</h1>
+          <svg class="seal" viewBox="0 0 36 36" aria-hidden="true">
+            <rect x="1.6" y="1.6" width="32.8" height="32.8" rx="1.5" fill="none" stroke="#c23a2e" stroke-width="1.8" />
+            <rect x="4.4" y="4.4" width="27.2" height="27.2" rx="1" fill="none" stroke="#c23a2e" stroke-width="0.7" />
+            <text x="18" y="16.2" text-anchor="middle" fill="#c23a2e" font-size="11" font-family="Noto Serif SC, serif">空</text>
+            <text x="18" y="28.6" text-anchor="middle" fill="#c23a2e" font-size="11" font-family="Noto Serif SC, serif">游</text>
+          </svg>
+        </div>
+        <p>皆为空游无所依</p>
+      </header>
+
+      <p class="hint">拖动画布 · 双指或滚轮缩放 · 点开阅读 · 拖入输入区</p>
+
+      <div id="reader" class="reader" hidden>
+        <article class="reader-card" role="dialog" aria-modal="true" aria-labelledby="reader-title">
+          <button type="button" class="reader-close" id="reader-close">合上</button>
+          <p class="reader-ask" id="reader-ask"></p>
+          <h2 id="reader-title"></h2>
+          <div id="reader-body"></div>
+        </article>
+      </div>
+
+      <div id="dock" class="dock">
+        <div id="chips" class="chips" aria-live="polite"></div>
+        <form id="ask-form" class="ask-form">
+          <input
+            id="ask-input"
+            type="text"
+            autocomplete="off"
+            placeholder="问一句。也可先把泡泡拖进来。"
+          />
+          <button type="submit">吐出</button>
+        </form>
+        <p class="try">
+          可试：
+          <button type="button" data-q="14-16世纪文学">14-16世纪文学</button>
+          <button type="button" data-q="莎士比亚">莎士比亚</button>
+          <button type="button" data-q="《哈姆雷特》">《哈姆雷特》</button>
+          <button type="button" data-q="意义">意义</button>
+          <button type="button" data-q="影响">影响</button>
+        </p>
+        <p class="dock-note">拖进输入区：只用这一颗。电脑上右键拖入：带上整条来路，并隐约看见下一层。</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

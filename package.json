@@ -1,0 +1,18 @@
+{
+  "name": "kongyou",
+  "private": true,
+  "version": "0.1.0",
+  "description": "泡泡：空游交互原型",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5173"
+  },
+  "devDependencies": {
+    "vite": "^6.0.7"
+  },
+  "dependencies": {
+    "matter-js": "^0.20.0"
+  }
+}
