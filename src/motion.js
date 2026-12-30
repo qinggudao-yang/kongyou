@@ -5,8 +5,8 @@ const RIM_RECOVER = 0.0038;
 const RIM_DAMP = 0.8;
 const RESTITUTION = 0.9;
 const FRICTION_AIR = 0.07;
-const HOME_PULL = 0.00007;
-const SWAY = 0.000055;
+const FLOAT_AMP = 9;
+const FLOAT_PULL = 0.000016;
 const SWELL_SECONDS = 3.8;
 const SWELL_START = 0.16;
 const DRIFT_PULL = 0.0000032;
@@ -310,11 +310,11 @@ function applyDrift(bubble, time) {
     });
     return;
   }
-  const swayX = Math.sin(time * 0.18 + bubble.phase) * SWAY * body.mass;
-  const swayY = Math.cos(time * 0.14 + bubble.phase * 1.3) * SWAY * body.mass;
+  const floatX = Math.sin(time * 0.46 + bubble.phase) * FLOAT_AMP;
+  const floatY = Math.cos(time * 0.37 + bubble.phase * 1.27) * FLOAT_AMP * 0.74;
   Matter.Body.applyForce(body, body.position, {
-    x: (bubble.hx - body.position.x) * HOME_PULL * body.mass + swayX,
-    y: (bubble.hy - body.position.y) * HOME_PULL * body.mass + swayY,
+    x: (bubble.hx + floatX - body.position.x) * FLOAT_PULL * body.mass,
+    y: (bubble.hy + floatY - body.position.y) * FLOAT_PULL * body.mass,
   });
 }
 
