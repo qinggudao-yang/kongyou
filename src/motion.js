@@ -1,6 +1,8 @@
 import Matter from "matter-js";
 
-const RIM_COUNT = 18;
+const RIM_COUNT = 36;
+const RIM_RECOVER = 0.0038;
+const RIM_DAMP = 0.8;
 const RESTITUTION = 0.9;
 const FRICTION_AIR = 0.07;
 const HOME_PULL = 0.00007;
@@ -168,17 +170,18 @@ function swellBubble(bubble, dt) {
 function stepRim(bubble, time) {
   const pulse = 1 + Math.sin(time * 0.42 + bubble.phase) * 0.012;
   const rest = currentRadius(bubble) * pulse;
+  const recover = bubble.denting ? RIM_RECOVER * 0.18 : RIM_RECOVER;
   for (const point of bubble.rim) {
-    const vx = (point.x - point.px) * 0.9;
-    const vy = (point.y - point.py) * 0.9;
+    const vx = (point.x - point.px) * RIM_DAMP;
+    const vy = (point.y - point.py) * RIM_DAMP;
     point.px = point.x;
     point.py = point.y;
     point.x += vx;
     point.y += vy;
     const restX = Math.cos(point.angle) * rest;
     const restY = Math.sin(point.angle) * rest;
-    point.x += (restX - point.x) * 0.012;
-    point.y += (restY - point.y) * 0.012;
+    point.x += (restX - point.x) * recover;
+    point.y += (restY - point.y) * recover;
   }
 
   let area = 0;
@@ -201,14 +204,14 @@ function stepRim(bubble, time) {
 
 function dentRim(bubble, others) {
   bubble.denting = false;
+  const radius = currentRadius(bubble);
   for (const other of others) {
     if (other.id === bubble.id) continue;
     const dx = other.x - bubble.x;
     const dy = other.y - bubble.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const radius = currentRadius(bubble);
     const gap = dist - (radius + currentRadius(other));
-    if (gap > 2.2) continue;
+    if (gap > 4.5) continue;
     const nx = dx / dist;
     const ny = dy / dist;
     const closing = Math.max(
@@ -216,19 +219,35 @@ function dentRim(bubble, others) {
       (other.phys.velocity.x - bubble.phys.velocity.x) * nx +
         (other.phys.velocity.y - bubble.phys.velocity.y) * ny
     );
-    const contact = Math.max(0, 2.2 - gap);
-    const depth = Math.min(radius * 0.18, 11 + contact * 1.6 + closing * 0.5);
+    const contact = Math.max(0, 4.5 - gap);
+    const depth = Math.min(radius * 0.34, 30 + contact * 2.8 + closing * 0.9);
     if (depth <= 0) continue;
     bubble.denting = true;
-    for (const point of bubble.rim) {
-      const facing = (point.x * nx + point.y * ny) / radius;
-      if (facing < 0.25) continue;
-      const dented = radius - depth * facing;
-      const targetX = Math.cos(point.angle) * dented;
-      const targetY = Math.sin(point.angle) * dented;
-      point.x += (targetX - point.x) * 0.28;
-      point.y += (targetY - point.y) * 0.28;
-    }
+    const plane = radius - depth;
+    const pushes = bubble.rim.map((point) => {
+      const restX = Math.cos(point.angle) * radius;
+      const restY = Math.sin(point.angle) * radius;
+      return Math.max(0, restX * nx + restY * ny - plane);
+    });
+    const soft = pushes.map((push, i) => {
+      const prev = pushes[(i - 1 + pushes.length) % pushes.length];
+      const next = pushes[(i + 1) % pushes.length];
+      return push * 0.56 + prev * 0.22 + next * 0.22;
+    });
+    bubble.rim.forEach((point, i) => {
+      if (soft[i] <= 0.2) return;
+      const restX = Math.cos(point.angle) * radius;
+      const restY = Math.sin(point.angle) * radius;
+      const targetX = restX - nx * soft[i];
+      const targetY = restY - ny * soft[i];
+      point.x += (targetX - point.x) * 0.5;
+      point.y += (targetY - point.y) * 0.5;
+    });
+  }
+  if (!bubble.denting) return;
+  for (const point of bubble.rim) {
+    point.px = point.x;
+    point.py = point.y;
   }
 }
 
@@ -350,8 +369,8 @@ export function stepField(bubbles, dt, time, heldIds) {
       bubble.blowing = false;
       bubble.swell = 1;
     }
-    dentRim(bubble, bubbles);
     stepRim(bubble, time);
+    dentRim(bubble, bubbles);
   }
 }
 

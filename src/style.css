@@ -122,8 +122,8 @@ body {
 
 .rim-outer {
   fill: none;
-  stroke: rgba(64, 112, 132, 0.78);
-  stroke-width: 1.35;
+  stroke: rgba(64, 112, 132, 0.86);
+  stroke-width: 1.9;
 }
 
 .rim-inner {
@@ -153,7 +153,7 @@ body {
 }
 
 .bubble.ambient .rim-outer {
-  stroke: rgba(86, 124, 142, 0.34);
+  stroke: rgba(86, 124, 142, 0.5);
 }
 
 .bubble.ambient .rim-inner {
