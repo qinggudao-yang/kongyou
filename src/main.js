@@ -181,7 +181,7 @@ function placeNear(sources, r) {
       : [0.08, -0.42, 0.48, -0.85, 0.9, 1.3, -1.3, 3.14];
   let fallback = null;
   for (let ring = 1; ring < 12; ring++) {
-    const dist = 250 + ring * 28;
+    const dist = (origin.r || 100) + r + 156 + (ring - 1) * 36;
     for (const a of angles) {
       const x = origin.x + Math.cos(a) * dist;
       const y = origin.y + Math.sin(a) * dist;
@@ -209,7 +209,7 @@ function fanChildren(parentId) {
   const moving = new Set(kids.map((kid) => kid.id));
   const placed = [];
   kids.forEach((kid, i) => {
-    const gap = parent.r + kid.r + 52;
+    const gap = parent.r + kid.r + 148;
     let chosen = null;
     for (const extra of [0, 40, 84, 130]) {
       const angle = axis + spreads[i];
@@ -379,7 +379,7 @@ function renderBubbles() {
     el.style.top = `${bubble.y - radius}px`;
     if (state.selected.has(bubble.id)) el.classList.add("selected");
     if (contextIds().has(bubble.id)) el.classList.add("in-context");
-    if ((bubble.swell ?? 1) < 0.84) el.classList.add("swelling");
+    if ((bubble.swell ?? 1) < 0.96) el.classList.add("swelling");
     const rim = document.createElementNS(SVG_NS, "svg");
     rim.classList.add("bubble-rim");
     rim.setAttribute("viewBox", `0 0 ${radius * 2} ${radius * 2}`);
@@ -501,6 +501,7 @@ function snapshotCanvas() {
       swell: bubble.swell,
       blowAge: bubble.blowAge,
       blowing: bubble.blowing,
+      drifting: bubble.drifting,
     })),
   };
 }
@@ -516,6 +517,7 @@ function restoreCanvas(snap) {
     bubble.swell = item.swell;
     bubble.blowAge = item.blowAge;
     bubble.blowing = item.blowing;
+    bubble.drifting = item.drifting;
     syncHome(bubble);
     bubble.hx = item.hx;
     bubble.hy = item.hy;
@@ -957,7 +959,7 @@ form.addEventListener("submit", async (e) => {
     keepInView(bubble);
     applyCamera();
     settleContentView();
-  }, 1600);
+  }, 8600);
 });
 
 window.addEventListener("resize", () => {
@@ -982,7 +984,7 @@ function paintMotion() {
     el.style.height = `${radius * 2}px`;
     el.style.left = `${bubble.x - radius}px`;
     el.style.top = `${bubble.y - radius}px`;
-    el.classList.toggle("swelling", (bubble.swell ?? 1) < 0.84);
+    el.classList.toggle("swelling", (bubble.swell ?? 1) < 0.96);
     const svg = el.querySelector(".bubble-rim");
     if (svg) svg.setAttribute("viewBox", `0 0 ${radius * 2} ${radius * 2}`);
     const path = rimPath(bubble);

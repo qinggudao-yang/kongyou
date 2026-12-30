@@ -7,9 +7,11 @@ const RESTITUTION = 0.9;
 const FRICTION_AIR = 0.07;
 const HOME_PULL = 0.00007;
 const SWAY = 0.000055;
-const BLOW_PULL = 0.000008;
-const BLOW_SECONDS = 1.35;
-const SWELL_START = 0.24;
+const SWELL_SECONDS = 3.8;
+const SWELL_START = 0.16;
+const DRIFT_PULL = 0.0000032;
+const DRIFT_SPEED = 0.28;
+const DRIFT_LIMIT = 5.2;
 
 Matter.Resolver._restingThresh = 0.01;
 
@@ -77,6 +79,7 @@ export function initMotion(bubble, index = 0) {
   bubble.blowing = false;
   bubble.swell = 1;
   bubble.blowAge = 0;
+  bubble.drifting = false;
   bubble.rim = makeRim(bubble.r);
   bubble.phys = makeBody(bubble);
 }
@@ -128,7 +131,7 @@ export function blowFrom(bubble, origin) {
   const dx0 = bubble.hx - origin.x;
   const dy0 = bubble.hy - origin.y;
   const span = Math.hypot(dx0, dy0) || 1;
-  const startGap = Math.min(origin.r || 80, span * 0.35) + bubble.r * SWELL_START;
+  const startGap = (origin.r || 80) + bubble.r * SWELL_START + 10;
   const x = origin.x + (dx0 / span) * startGap;
   const y = origin.y + (dy0 / span) * startGap;
   bubble.x = x;
@@ -136,20 +139,26 @@ export function blowFrom(bubble, origin) {
   bubble.swell = SWELL_START;
   bubble.blowAge = 0;
   bubble.blowing = true;
+  bubble.drifting = false;
   bubble.rim = makeRim(bubble.r * SWELL_START);
   if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
   setRadius(bubble, bubble.r * SWELL_START, false);
-  const dx = bubble.hx - x;
-  const dy = bubble.hy - y;
-  const dist = Math.hypot(dx, dy) || 1;
-  const speed = Math.min(1.35, dist / 180);
   Matter.Body.setPosition(bubble.phys, { x, y });
+  Matter.Body.setVelocity(bubble.phys, { x: 0, y: 0 });
+  bubble.px = x;
+  bubble.py = y;
+}
+
+function beginDrift(bubble) {
+  if (bubble.drifting) return;
+  bubble.drifting = true;
+  const dx = bubble.hx - bubble.phys.position.x;
+  const dy = bubble.hy - bubble.phys.position.y;
+  const dist = Math.hypot(dx, dy) || 1;
   Matter.Body.setVelocity(bubble.phys, {
-    x: (dx / dist) * speed,
-    y: (dy / dist) * speed,
+    x: (dx / dist) * DRIFT_SPEED,
+    y: (dy / dist) * DRIFT_SPEED,
   });
-  bubble.px = x - (dx / dist) * speed;
-  bubble.py = y - (dy / dist) * speed;
 }
 
 function swellBubble(bubble, dt) {
@@ -161,10 +170,11 @@ function swellBubble(bubble, dt) {
     return;
   }
   bubble.blowAge = (bubble.blowAge || 0) + dt;
-  const t = Math.min(1, bubble.blowAge / BLOW_SECONDS);
-  const ease = 1 - (1 - t) ** 3;
+  const t = Math.min(1, bubble.blowAge / SWELL_SECONDS);
+  const ease = t * t * (3 - 2 * t);
   bubble.swell = SWELL_START + (1 - SWELL_START) * ease;
   setRadius(bubble, currentRadius(bubble));
+  if (t >= 1) beginDrift(bubble);
 }
 
 function stepRim(bubble, time) {
@@ -293,9 +303,10 @@ function separateLeftover(bubbles, held) {
 function applyDrift(bubble, time) {
   const body = bubble.phys;
   if (bubble.blowing) {
+    if (!bubble.drifting) return;
     Matter.Body.applyForce(body, body.position, {
-      x: (bubble.hx - body.position.x) * BLOW_PULL * body.mass,
-      y: (bubble.hy - body.position.y) * BLOW_PULL * body.mass,
+      x: (bubble.hx - body.position.x) * DRIFT_PULL * body.mass,
+      y: (bubble.hy - body.position.y) * DRIFT_PULL * body.mass,
     });
     return;
   }
@@ -364,9 +375,12 @@ export function stepField(bubbles, dt, time, heldIds) {
     if (
       bubble.blowing &&
       bubble.swell >= 0.995 &&
-      (bubble.blowAge > 4.2 || Math.hypot(bubble.x - bubble.hx, bubble.y - bubble.hy) < 22)
+      bubble.drifting &&
+      (bubble.blowAge > SWELL_SECONDS + DRIFT_LIMIT ||
+        Math.hypot(bubble.x - bubble.hx, bubble.y - bubble.hy) < 16)
     ) {
       bubble.blowing = false;
+      bubble.drifting = false;
       bubble.swell = 1;
     }
     stepRim(bubble, time);
