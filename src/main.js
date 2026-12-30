@@ -1,6 +1,6 @@
 import "./style.css";
 import { mockAnswer, START_BUBBLE } from "./mock.js";
-import { blowFrom, clearHold, holdBubble, initMotion, releaseBubble, rimPath, stepField, syncHome } from "./motion.js";
+import { blowFrom, clearHold, currentRadius, holdBubble, initMotion, releaseBubble, rimPath, stepField, syncHome } from "./motion.js";
 
 const viewport = document.getElementById("viewport");
 const world = document.getElementById("world");
@@ -185,10 +185,52 @@ function fanChildren(parentId) {
 }
 
 function refitClipped() {
-  const clipped = state.bubbles.find((bubble) => bubble.kind !== "ambient" && !inSafeView(bubble.x, bubble.y, bubble.r));
+  if (drag || pan) {
+    window.setTimeout(refitClipped, 240);
+    return;
+  }
+  const nodes = state.bubbles.filter((bubble) => bubble.kind !== "ambient");
+  const clipped = nodes.some((bubble) => {
+    const radius = currentRadius(bubble);
+    return !inSafeView(bubble.x, bubble.y, radius) || !inSafeView(bubble.hx ?? bubble.x, bubble.hy ?? bubble.y, radius);
+  });
   if (!clipped) return;
-  keepInView(clipped);
+  fitNodes(nodes);
   applyCamera();
+}
+
+function fitNodes(nodes) {
+  if (!nodes.length) return;
+  const rect = viewport.getBoundingClientRect();
+  const dockTop = dock.getBoundingClientRect().top;
+  const padX = 88;
+  const padTop = 86;
+  const padBottom = rect.height - dockTop + 20;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    const radius = currentRadius(node);
+    const x = node.x;
+    const y = node.y;
+    minX = Math.min(minX, (node.hx ?? node.x) - radius);
+    minY = Math.min(minY, (node.hy ?? node.y) - radius);
+    maxX = Math.max(maxX, (node.hx ?? node.x) + radius);
+    maxY = Math.max(maxY, (node.hy ?? node.y) + radius);
+    minX = Math.min(minX, x - radius);
+    minY = Math.min(minY, y - radius);
+    maxX = Math.max(maxX, x + radius);
+    maxY = Math.max(maxY, y + radius);
+  }
+  const fit = Math.min(
+    1,
+    (rect.width - padX * 2) / Math.max(1, maxX - minX),
+    (rect.height - padTop - padBottom) / Math.max(1, maxY - minY)
+  );
+  state.camera.scale = Math.max(MIN_SCALE, Math.min(state.camera.scale, fit));
+  state.camera.x = (minX + maxX) / 2;
+  state.camera.y = (minY + maxY) / 2 + (padBottom - padTop) / (2 * state.camera.scale);
 }
 
 function keepInView(bubble) {
@@ -237,8 +279,8 @@ function rimPoint(from, to) {
   const dy = to.y - from.y;
   const dist = Math.hypot(dx, dy) || 1;
   return {
-    x: from.x + (dx / dist) * from.r,
-    y: from.y + (dy / dist) * from.r,
+    x: from.x + (dx / dist) * currentRadius(from),
+    y: from.y + (dy / dist) * currentRadius(from),
   };
 }
 
@@ -296,25 +338,50 @@ function renderBubbles() {
     const el = document.createElement("article");
     el.className = `bubble ${bubble.kind === "ambient" ? "ambient" : ""}`;
     el.dataset.id = bubble.id;
-    el.style.width = `${bubble.r * 2}px`;
-    el.style.height = `${bubble.r * 2}px`;
-    el.style.left = `${bubble.x - bubble.r}px`;
-    el.style.top = `${bubble.y - bubble.r}px`;
+    const radius = currentRadius(bubble);
+    el.style.width = `${radius * 2}px`;
+    el.style.height = `${radius * 2}px`;
+    el.style.left = `${bubble.x - radius}px`;
+    el.style.top = `${bubble.y - radius}px`;
     if (state.selected.has(bubble.id)) el.classList.add("selected");
+    if ((bubble.swell ?? 1) < 0.84) el.classList.add("swelling");
     const rim = document.createElementNS(SVG_NS, "svg");
     rim.classList.add("bubble-rim");
-    rim.setAttribute("viewBox", `0 0 ${bubble.r * 2} ${bubble.r * 2}`);
+    rim.setAttribute("viewBox", `0 0 ${radius * 2} ${radius * 2}`);
     rim.setAttribute("aria-hidden", "true");
+    const defs = document.createElementNS(SVG_NS, "defs");
+    const film = document.createElementNS(SVG_NS, "radialGradient");
+    film.id = `film-${bubble.id}`;
+    film.setAttribute("cx", "38%");
+    film.setAttribute("cy", "32%");
+    film.setAttribute("r", "72%");
+    film.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,0.82)"/><stop offset="48%" stop-color="rgba(255,253,248,0.46)"/><stop offset="100%" stop-color="rgba(176,214,224,0.28)"/>`;
+    const shine = document.createElementNS(SVG_NS, "radialGradient");
+    shine.id = `shine-${bubble.id}`;
+    shine.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,1)"/><stop offset="55%" stop-color="rgba(255,255,255,0.55)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/>`;
+    const clip = document.createElementNS(SVG_NS, "clipPath");
+    clip.id = `clip-${bubble.id}`;
+    const clipPath = document.createElementNS(SVG_NS, "path");
+    clipPath.classList.add("rim-clip");
+    clipPath.setAttribute("d", rimPath(bubble));
+    clip.appendChild(clipPath);
+    defs.append(film, shine, clip);
     const fill = document.createElementNS(SVG_NS, "path");
     fill.classList.add("rim-fill");
     fill.setAttribute("d", rimPath(bubble));
+    fill.setAttribute("fill", `url(#film-${bubble.id})`);
+    const highlight = document.createElementNS(SVG_NS, "ellipse");
+    highlight.classList.add("rim-shine");
+    highlight.setAttribute("clip-path", `url(#clip-${bubble.id})`);
+    highlight.setAttribute("fill", `url(#shine-${bubble.id})`);
     const outer = document.createElementNS(SVG_NS, "path");
     outer.classList.add("rim-outer");
     outer.setAttribute("d", rimPath(bubble));
     const inner = document.createElementNS(SVG_NS, "path");
     inner.classList.add("rim-inner");
-    inner.setAttribute("d", rimPath(bubble, 7));
-    rim.append(fill, outer, inner);
+    inner.setAttribute("d", rimPath(bubble, Math.max(4, radius * 0.06)));
+    rim.append(defs, fill, highlight, outer, inner);
+    placeShine(highlight, radius);
     el.appendChild(rim);
     if (bubble.kind !== "ambient") {
       const mark = document.createElement("span");
@@ -530,8 +597,9 @@ viewport.addEventListener("pointermove", (e) => {
       b.dragVy = vy;
       const el = bubblesEl.querySelector(`[data-id="${id}"]`);
       if (el) {
-        el.style.left = `${b.x - b.r}px`;
-        el.style.top = `${b.y - b.r}px`;
+        const radius = currentRadius(b);
+        el.style.left = `${b.x - radius}px`;
+        el.style.top = `${b.y - radius}px`;
       }
     }
     renderLinks();
@@ -630,7 +698,8 @@ form.addEventListener("submit", async (e) => {
   const reply = mockAnswer(question, sources);
   await new Promise((r) => setTimeout(r, 520));
   const r = 124;
-  const pos = placeNear(sources.length ? sources : [{ x: 40, y: -20 }], r);
+  const startBubble = state.bubbles.find((item) => item.kind === "start");
+  const pos = placeNear(sources.length ? sources : [startBubble || { x: 40, y: -20 }], r);
   const parents = sources.filter((b) => b.kind !== "ambient").map((b) => b.id);
   const bubble = addBubble({
     title: reply.title,
@@ -646,34 +715,54 @@ form.addEventListener("submit", async (e) => {
     state.links.push({ from: parent, to: bubble.id });
     fanChildren(parent);
   }
-  const origin = parents.length ? bubbleById(parents[parents.length - 1]) : { x: bubble.hx, y: bubble.hy + 80 };
-  blowFrom(bubble, origin || { x: bubble.hx, y: bubble.hy + 80 });
+  const origin = parents.length
+    ? bubbleById(parents[parents.length - 1])
+    : bubbleById(state.bubbles.find((item) => item.kind === "start")?.id) || { x: bubble.hx, y: bubble.hy + 80, r: 80 };
+  blowFrom(bubble, origin || { x: bubble.hx, y: bubble.hy + 80, r: 80 });
   state.context = [];
   state.asking = false;
   keepInView(bubble);
   render();
   const el = bubblesEl.querySelector(`[data-id="${bubble.id}"]`);
-  if (el) el.classList.add("spit");
   window.setTimeout(() => {
     keepInView(bubble);
     applyCamera();
-  }, 900);
+  }, 1600);
 });
 
 window.addEventListener("resize", applyCamera);
+
+function placeShine(highlight, radius) {
+  highlight.setAttribute("cx", String(radius * 0.62));
+  highlight.setAttribute("cy", String(radius * 0.46));
+  highlight.setAttribute("rx", String(radius * 0.36));
+  highlight.setAttribute("ry", String(radius * 0.2));
+  highlight.setAttribute("transform", `rotate(-28 ${radius * 0.62} ${radius * 0.46})`);
+}
 
 function paintMotion() {
   for (const bubble of state.bubbles) {
     const el = bubblesEl.querySelector(`[data-id="${bubble.id}"]`);
     if (!el) continue;
-    el.style.left = `${bubble.x - bubble.r}px`;
-    el.style.top = `${bubble.y - bubble.r}px`;
+    const radius = currentRadius(bubble);
+    el.style.width = `${radius * 2}px`;
+    el.style.height = `${radius * 2}px`;
+    el.style.left = `${bubble.x - radius}px`;
+    el.style.top = `${bubble.y - radius}px`;
+    el.classList.toggle("swelling", (bubble.swell ?? 1) < 0.84);
+    const svg = el.querySelector(".bubble-rim");
+    if (svg) svg.setAttribute("viewBox", `0 0 ${radius * 2} ${radius * 2}`);
+    const path = rimPath(bubble);
     const fill = el.querySelector(".rim-fill");
     const outer = el.querySelector(".rim-outer");
     const inner = el.querySelector(".rim-inner");
-    if (fill) fill.setAttribute("d", rimPath(bubble));
-    if (outer) outer.setAttribute("d", rimPath(bubble));
-    if (inner) inner.setAttribute("d", rimPath(bubble, 7));
+    const clip = el.querySelector(".rim-clip");
+    const shine = el.querySelector(".rim-shine");
+    if (fill) fill.setAttribute("d", path);
+    if (outer) outer.setAttribute("d", path);
+    if (inner) inner.setAttribute("d", rimPath(bubble, Math.max(4, radius * 0.06)));
+    if (clip) clip.setAttribute("d", path);
+    if (shine) placeShine(shine, radius);
   }
 }
 

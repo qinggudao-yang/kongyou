@@ -107,24 +107,27 @@ body {
   height: 100%;
   overflow: visible;
   pointer-events: none;
-  filter: drop-shadow(0 12px 18px rgba(70, 58, 42, 0.08));
+  filter: drop-shadow(0 10px 16px rgba(78, 104, 118, 0.1));
 }
 
 .rim-fill {
-  fill: #fffdf8;
   stroke: none;
+}
+
+.rim-shine {
+  pointer-events: none;
 }
 
 .rim-outer {
   fill: none;
-  stroke: rgba(62, 56, 48, 0.42);
-  stroke-width: 1.7;
+  stroke: rgba(64, 112, 132, 0.78);
+  stroke-width: 1.35;
 }
 
 .rim-inner {
   fill: none;
-  stroke: rgba(62, 56, 48, 0.22);
-  stroke-width: 1;
+  stroke: rgba(255, 255, 255, 0.78);
+  stroke-width: 1.05;
 }
 
 .bubble-copy {
@@ -144,15 +147,15 @@ body {
 }
 
 .bubble.ambient .rim-fill {
-  fill: rgba(255, 253, 248, 0.72);
+  opacity: 0.78;
 }
 
 .bubble.ambient .rim-outer {
-  stroke: rgba(62, 56, 48, 0.18);
+  stroke: rgba(86, 124, 142, 0.34);
 }
 
 .bubble.ambient .rim-inner {
-  stroke: rgba(62, 56, 48, 0.1);
+  stroke: rgba(255, 255, 255, 0.5);
 }
 
 .bubble.selected .rim-outer {
@@ -172,8 +175,14 @@ body {
   stroke-dasharray: 5 4;
 }
 
-.bubble.spit {
-  animation: spit 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+.bubble.swelling .bubble-copy,
+.bubble.swelling .seal-mark {
+  opacity: 0;
+}
+
+.bubble .bubble-copy,
+.bubble .seal-mark {
+  transition: opacity 0.35s ease;
 }
 
 .bubble .seal-mark {
@@ -435,17 +444,6 @@ body {
   fill: #f6f3ec;
   stroke: rgba(194, 58, 46, 0.55);
   stroke-width: 1.2;
-}
-
-@keyframes spit {
-  from {
-    transform: scale(0.2);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
-  }
 }
 
 @keyframes draw-link {

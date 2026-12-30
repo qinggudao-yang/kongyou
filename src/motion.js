@@ -2,9 +2,12 @@ import Matter from "matter-js";
 
 const RIM_COUNT = 18;
 const RESTITUTION = 0.9;
-const FRICTION_AIR = 0.045;
-const HOME_PULL = 0.00009;
-const SWAY = 0.00042;
+const FRICTION_AIR = 0.07;
+const HOME_PULL = 0.00007;
+const SWAY = 0.000055;
+const BLOW_PULL = 0.000008;
+const BLOW_SECONDS = 1.35;
+const SWELL_START = 0.24;
 
 Matter.Resolver._restingThresh = 0.01;
 
@@ -44,6 +47,24 @@ function readBody(bubble) {
   bubble.y = bubble.phys.position.y;
 }
 
+export function currentRadius(bubble) {
+  return bubble.r * (bubble.swell ?? 1);
+}
+
+function setRadius(bubble, radius, scaleRim = true) {
+  const now = bubble.phys.circleRadius || radius;
+  if (Math.abs(now - radius) < 0.15) return;
+  const scale = radius / now;
+  Matter.Body.scale(bubble.phys, scale, scale);
+  if (!scaleRim) return;
+  for (const point of bubble.rim) {
+    point.x *= scale;
+    point.y *= scale;
+    point.px *= scale;
+    point.py *= scale;
+  }
+}
+
 export function initMotion(bubble, index = 0) {
   bubble.hx = bubble.x;
   bubble.hy = bubble.y;
@@ -52,6 +73,8 @@ export function initMotion(bubble, index = 0) {
   bubble.phase = index * 1.37;
   bubble.held = false;
   bubble.blowing = false;
+  bubble.swell = 1;
+  bubble.blowAge = 0;
   bubble.rim = makeRim(bubble.r);
   bubble.phys = makeBody(bubble);
 }
@@ -74,21 +97,20 @@ export function holdBubble(bubble, x, y, vx, vy) {
   bubble.x = x;
   bubble.y = y;
   if (!bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, true);
-  Matter.Body.setPosition(bubble.phys, { x, y });
   Matter.Body.setVelocity(bubble.phys, { x: vx, y: vy });
 }
 
 export function clearHold(bubble) {
   bubble.held = false;
   if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  Matter.Body.setPosition(bubble.phys, { x: bubble.x, y: bubble.y });
   Matter.Body.setVelocity(bubble.phys, { x: 0, y: 0 });
-  readBody(bubble);
 }
 
 export function releaseBubble(bubble, velocity) {
   bubble.held = false;
   if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
-  readBody(bubble);
+  Matter.Body.setPosition(bubble.phys, { x: bubble.x, y: bubble.y });
   bubble.hx = bubble.x;
   bubble.hy = bubble.y;
   const vx = velocity?.x ?? 0;
@@ -101,15 +123,24 @@ export function releaseBubble(bubble, velocity) {
 export function blowFrom(bubble, origin) {
   bubble.hx = bubble.x;
   bubble.hy = bubble.y;
-  const x = origin.x;
-  const y = origin.y + 16;
+  const dx0 = bubble.hx - origin.x;
+  const dy0 = bubble.hy - origin.y;
+  const span = Math.hypot(dx0, dy0) || 1;
+  const startGap = Math.min(origin.r || 80, span * 0.35) + bubble.r * SWELL_START;
+  const x = origin.x + (dx0 / span) * startGap;
+  const y = origin.y + (dy0 / span) * startGap;
   bubble.x = x;
   bubble.y = y;
+  bubble.swell = SWELL_START;
+  bubble.blowAge = 0;
+  bubble.blowing = true;
+  bubble.rim = makeRim(bubble.r * SWELL_START);
+  if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  setRadius(bubble, bubble.r * SWELL_START, false);
   const dx = bubble.hx - x;
   const dy = bubble.hy - y;
   const dist = Math.hypot(dx, dy) || 1;
-  const speed = Math.min(7.2, dist / 28);
-  if (bubble.phys.isStatic) Matter.Body.setStatic(bubble.phys, false);
+  const speed = Math.min(1.35, dist / 180);
   Matter.Body.setPosition(bubble.phys, { x, y });
   Matter.Body.setVelocity(bubble.phys, {
     x: (dx / dist) * speed,
@@ -117,24 +148,37 @@ export function blowFrom(bubble, origin) {
   });
   bubble.px = x - (dx / dist) * speed;
   bubble.py = y - (dy / dist) * speed;
-  bubble.blowing = true;
-  bubble.rim = makeRim(bubble.r * 0.72);
+}
+
+function swellBubble(bubble, dt) {
+  if (!bubble.blowing) {
+    if ((bubble.swell ?? 1) !== 1) {
+      bubble.swell = 1;
+      setRadius(bubble, bubble.r);
+    }
+    return;
+  }
+  bubble.blowAge = (bubble.blowAge || 0) + dt;
+  const t = Math.min(1, bubble.blowAge / BLOW_SECONDS);
+  const ease = 1 - (1 - t) ** 3;
+  bubble.swell = SWELL_START + (1 - SWELL_START) * ease;
+  setRadius(bubble, currentRadius(bubble));
 }
 
 function stepRim(bubble, time) {
-  const pulse = 1 + Math.sin(time * 1.15 + bubble.phase) * 0.028;
-  const rest = bubble.r * pulse;
+  const pulse = 1 + Math.sin(time * 0.42 + bubble.phase) * 0.012;
+  const rest = currentRadius(bubble) * pulse;
   for (const point of bubble.rim) {
-    const vx = (point.x - point.px) * 0.82;
-    const vy = (point.y - point.py) * 0.82;
+    const vx = (point.x - point.px) * 0.9;
+    const vy = (point.y - point.py) * 0.9;
     point.px = point.x;
     point.py = point.y;
     point.x += vx;
     point.y += vy;
     const restX = Math.cos(point.angle) * rest;
     const restY = Math.sin(point.angle) * rest;
-    point.x += (restX - point.x) * 0.22;
-    point.y += (restY - point.y) * 0.22;
+    point.x += (restX - point.x) * 0.012;
+    point.y += (restY - point.y) * 0.012;
   }
 
   let area = 0;
@@ -145,8 +189,8 @@ function stepRim(bubble, time) {
   }
   area = Math.abs(area) * 0.5;
   const target = Math.PI * rest * rest;
-  if (area > 1 && area < target) {
-    const push = ((target - area) / target) * 2.4;
+  if (area > 1 && area < target * 0.92) {
+    const push = ((target - area) / target) * 0.08;
     for (const point of bubble.rim) {
       const len = Math.hypot(point.x, point.y) || 1;
       point.x += (point.x / len) * push;
@@ -156,13 +200,15 @@ function stepRim(bubble, time) {
 }
 
 function dentRim(bubble, others) {
+  bubble.denting = false;
   for (const other of others) {
     if (other.id === bubble.id) continue;
     const dx = other.x - bubble.x;
     const dy = other.y - bubble.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const gap = dist - (bubble.r + other.r);
-    if (gap > 1.5) continue;
+    const radius = currentRadius(bubble);
+    const gap = dist - (radius + currentRadius(other));
+    if (gap > 2.2) continue;
     const nx = dx / dist;
     const ny = dy / dist;
     const closing = Math.max(
@@ -170,14 +216,18 @@ function dentRim(bubble, others) {
       (other.phys.velocity.x - bubble.phys.velocity.x) * nx +
         (other.phys.velocity.y - bubble.phys.velocity.y) * ny
     );
-    const contact = Math.max(0, 1.5 - gap);
-    const push = Math.min(bubble.r * 0.14, contact * 1.1 + closing * 0.35);
-    if (push <= 0) continue;
+    const contact = Math.max(0, 2.2 - gap);
+    const depth = Math.min(radius * 0.18, 11 + contact * 1.6 + closing * 0.5);
+    if (depth <= 0) continue;
+    bubble.denting = true;
     for (const point of bubble.rim) {
-      const facing = (point.x * nx + point.y * ny) / bubble.r;
-      if (facing < 0.28) continue;
-      point.x -= nx * push * facing;
-      point.y -= ny * push * facing;
+      const facing = (point.x * nx + point.y * ny) / radius;
+      if (facing < 0.25) continue;
+      const dented = radius - depth * facing;
+      const targetX = Math.cos(point.angle) * dented;
+      const targetY = Math.sin(point.angle) * dented;
+      point.x += (targetX - point.x) * 0.28;
+      point.y += (targetY - point.y) * 0.28;
     }
   }
 }
@@ -191,7 +241,7 @@ function separateLeftover(bubbles, held) {
         const dx = b.phys.position.x - a.phys.position.x;
         const dy = b.phys.position.y - a.phys.position.y;
         const dist = Math.hypot(dx, dy) || 1;
-        const overlap = a.r + b.r - dist;
+        const overlap = currentRadius(a) + currentRadius(b) - dist;
         if (overlap <= 0.05) continue;
         const nx = dx / dist;
         const ny = dy / dist;
@@ -202,16 +252,18 @@ function separateLeftover(bubbles, held) {
         const mb = bHeld ? Infinity : b.phys.mass;
         const wa = aHeld ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
         const wb = bHeld ? 0 : ma === Infinity ? 1 : ma / (ma + mb);
+        const pushA = overlap * wa;
+        const pushB = overlap * wb;
         if (!aHeld) {
           Matter.Body.setPosition(a.phys, {
-            x: a.phys.position.x - nx * overlap * wa,
-            y: a.phys.position.y - ny * overlap * wa,
+            x: a.phys.position.x - nx * pushA,
+            y: a.phys.position.y - ny * pushA,
           });
         }
         if (!bHeld) {
           Matter.Body.setPosition(b.phys, {
-            x: b.phys.position.x + nx * overlap * wb,
-            y: b.phys.position.y + ny * overlap * wb,
+            x: b.phys.position.x + nx * pushB,
+            y: b.phys.position.y + ny * pushB,
           });
         }
       }
@@ -221,8 +273,15 @@ function separateLeftover(bubbles, held) {
 
 function applyDrift(bubble, time) {
   const body = bubble.phys;
-  const swayX = Math.sin(time * 0.7 + bubble.phase) * SWAY * body.mass;
-  const swayY = (Math.cos(time * 0.55 + bubble.phase * 1.3) - 0.25) * SWAY * body.mass;
+  if (bubble.blowing) {
+    Matter.Body.applyForce(body, body.position, {
+      x: (bubble.hx - body.position.x) * BLOW_PULL * body.mass,
+      y: (bubble.hy - body.position.y) * BLOW_PULL * body.mass,
+    });
+    return;
+  }
+  const swayX = Math.sin(time * 0.18 + bubble.phase) * SWAY * body.mass;
+  const swayY = Math.cos(time * 0.14 + bubble.phase * 1.3) * SWAY * body.mass;
   Matter.Body.applyForce(body, body.position, {
     x: (bubble.hx - body.position.x) * HOME_PULL * body.mass + swayX,
     y: (bubble.hy - body.position.y) * HOME_PULL * body.mass + swayY,
@@ -231,41 +290,77 @@ function applyDrift(bubble, time) {
 
 export function stepField(bubbles, dt, time, heldIds) {
   const held = heldIds || new Set();
-  const stepMs = Math.min(Math.max(dt, 1 / 120), 1 / 30) * 1000;
-
-  for (const bubble of bubbles) {
-    const body = bubble.phys;
-    const isHeld = held.has(bubble.id) || bubble.held;
-    if (isHeld) {
-      if (!body.isStatic) Matter.Body.setStatic(body, true);
-      Matter.Body.setPosition(body, { x: bubble.x, y: bubble.y });
-      const vx = bubble.x - bubble.px;
-      const vy = bubble.y - bubble.py;
-      Matter.Body.setVelocity(body, { x: vx, y: vy });
-      continue;
+  const frame = Math.min(Math.max(dt, 1 / 120), 1 / 30);
+  let steps = Math.max(1, Math.ceil(frame / (1 / 60)));
+  if (held.size) {
+    let lag = 0;
+    for (const bubble of bubbles) {
+      if (!(held.has(bubble.id) || bubble.held)) continue;
+      lag = Math.max(lag, Math.hypot(bubble.x - bubble.phys.position.x, bubble.y - bubble.phys.position.y));
     }
-    if (body.isStatic) Matter.Body.setStatic(body, false);
-    applyDrift(bubble, time);
+    steps = Math.max(steps, Math.min(16, Math.ceil(lag / 4)));
   }
+  const stepMs = (frame / Math.max(1, Math.ceil(frame / (1 / 60)))) * 1000;
 
-  Matter.Engine.update(engine, stepMs);
-  separateLeftover(bubbles, held);
+  for (let step = 0; step < steps; step++) {
+    for (const bubble of bubbles) {
+      const body = bubble.phys;
+      const isHeld = held.has(bubble.id) || bubble.held;
+      if (isHeld) {
+        if (!body.isStatic) Matter.Body.setStatic(body, true);
+        const dx = bubble.x - body.position.x;
+        const dy = bubble.y - body.position.y;
+        const dist = Math.hypot(dx, dy);
+        const travel = Math.min(dist, 4);
+        const nx = dist ? dx / dist : 0;
+        const ny = dist ? dy / dist : 0;
+        Matter.Body.setPosition(body, {
+          x: body.position.x + nx * travel,
+          y: body.position.y + ny * travel,
+        });
+        Matter.Body.setVelocity(body, { x: nx * travel, y: ny * travel });
+        continue;
+      }
+      if (body.isStatic) Matter.Body.setStatic(body, false);
+      applyDrift(bubble, time);
+    }
+    Matter.Engine.update(engine, stepMs);
+    separateLeftover(bubbles, held);
+    for (const bubble of bubbles) {
+      if (held.has(bubble.id) || bubble.held || bubble.phys.isStatic) continue;
+      if (!held.size) continue;
+      const speed = Math.hypot(bubble.phys.velocity.x, bubble.phys.velocity.y);
+      if (speed > 4.2) {
+        Matter.Body.setVelocity(bubble.phys, {
+          x: (bubble.phys.velocity.x / speed) * 4.2,
+          y: (bubble.phys.velocity.y / speed) * 4.2,
+        });
+      }
+    }
+  }
 
   for (const bubble of bubbles) {
     if (!(held.has(bubble.id) || bubble.held)) readBody(bubble);
-    if (bubble.blowing && Math.hypot(bubble.x - bubble.hx, bubble.y - bubble.hy) < 18) {
+    swellBubble(bubble, Math.min(Math.max(dt, 1 / 120), 1 / 30));
+    if (
+      bubble.blowing &&
+      bubble.swell >= 0.995 &&
+      (bubble.blowAge > 4.2 || Math.hypot(bubble.x - bubble.hx, bubble.y - bubble.hy) < 22)
+    ) {
       bubble.blowing = false;
+      bubble.swell = 1;
     }
-    stepRim(bubble, time);
     dentRim(bubble, bubbles);
+    stepRim(bubble, time);
   }
 }
 
 export function rimPath(bubble, inset = 0) {
-  const scale = Math.max(0.2, (bubble.r - inset) / bubble.r);
+  const radius = currentRadius(bubble);
+  const scale = Math.max(0.2, (radius - inset) / radius);
   const pts = bubble.rim;
-  const cx = bubble.r;
-  const cy = bubble.r;
+  const cx = radius;
+  const cy = radius;
   let d = "";
   for (let i = 0; i < pts.length; i++) {
     const point = pts[i];
@@ -279,5 +374,5 @@ export function rimPath(bubble, inset = 0) {
 }
 
 export function contactGap(a, b) {
-  return Math.hypot(b.x - a.x, b.y - a.y) - (a.r + b.r);
+  return Math.hypot(b.x - a.x, b.y - a.y) - (currentRadius(a) + currentRadius(b));
 }
