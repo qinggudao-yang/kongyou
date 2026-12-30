@@ -120,13 +120,27 @@ function overlaps(x, y, r, ignoreId) {
   });
 }
 
-function inSafeView(x, y, r) {
+function viewPads() {
   const rect = viewport.getBoundingClientRect();
+  const dockTop = dock.getBoundingClientRect().top;
+  const narrow = rect.width < 720;
+  return {
+    rect,
+    dockTop,
+    padX: narrow ? 22 : 88,
+    padTop: narrow ? 108 : 86,
+    padBottom: rect.height - dockTop + (narrow ? 10 : 20),
+    edgeX: narrow ? 10 : 16,
+    edgeTop: narrow ? 96 : 64,
+  };
+}
+
+function inSafeView(x, y, r) {
+  const { rect, dockTop, edgeX, edgeTop } = viewPads();
   const screenR = r * state.camera.scale;
   const sx = (x - state.camera.x) * state.camera.scale + rect.width / 2;
   const sy = (y - state.camera.y) * state.camera.scale + rect.height / 2;
-  const dockTop = dock.getBoundingClientRect().top;
-  return sx > screenR + 16 && sx < rect.width - screenR - 16 && sy > screenR + 64 && sy < dockTop - screenR - 12;
+  return sx > screenR + edgeX && sx < rect.width - screenR - edgeX && sy > screenR + edgeTop && sy < dockTop - screenR - 12;
 }
 
 function contentNodes() {
@@ -143,7 +157,7 @@ function contentClipped() {
 let settleTimer = 0;
 
 function settleContentView() {
-  if (drag || pan || !reader.hidden) {
+  if (drag || pan || pinch || !reader.hidden) {
     window.clearTimeout(settleTimer);
     settleTimer = window.setTimeout(settleContentView, 240);
     return;
@@ -225,11 +239,7 @@ function refitClipped() {
 
 function fitNodes(nodes) {
   if (!nodes.length) return;
-  const rect = viewport.getBoundingClientRect();
-  const dockTop = dock.getBoundingClientRect().top;
-  const padX = 88;
-  const padTop = 86;
-  const padBottom = rect.height - dockTop + 20;
+  const { rect, padX, padTop, padBottom } = viewPads();
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -269,11 +279,7 @@ function keepInView(bubble) {
   const nodes = [...ids].map(bubbleById).filter(Boolean);
   if (nodes.every((node) => inSafeView(node.x, node.y, node.r) && inSafeView(node.hx ?? node.x, node.hy ?? node.y, node.r))) return;
 
-  const rect = viewport.getBoundingClientRect();
-  const dockTop = dock.getBoundingClientRect().top;
-  const padX = 88;
-  const padTop = 86;
-  const padBottom = rect.height - dockTop + 20;
+  const { rect, padX, padTop, padBottom } = viewPads();
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -612,6 +618,69 @@ function seed() {
 
 let pan = null;
 let drag = null;
+let pinch = null;
+const activePointers = new Map();
+
+function canvasUiTarget(target) {
+  return Boolean(target?.closest?.(".dock, .reader"));
+}
+
+function abortCanvasGesture() {
+  if (drag) {
+    const current = drag;
+    drag = null;
+    setNextHint(current.id, false);
+    for (const id of current.ids) {
+      const bubble = bubbleById(id);
+      if (!bubble) continue;
+      bubble.x = current.origins[id].x;
+      bubble.y = current.origins[id].y;
+      clearHold(bubble);
+    }
+    render();
+  }
+  if (pan) {
+    pan = null;
+    viewport.classList.remove("panning");
+  }
+}
+
+function startPinch() {
+  const points = [...activePointers.values()];
+  if (points.length < 2) return;
+  const [a, b] = points;
+  const midX = (a.x + b.x) / 2;
+  const midY = (a.y + b.y) / 2;
+  pinch = {
+    startDist: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)),
+    startScale: state.camera.scale,
+    world: screenToWorld(midX, midY),
+  };
+}
+
+function movePinch() {
+  const points = [...activePointers.values()];
+  if (!pinch || points.length < 2) return;
+  const [a, b] = points;
+  const dist = Math.max(24, Math.hypot(a.x - b.x, a.y - b.y));
+  const midX = (a.x + b.x) / 2;
+  const midY = (a.y + b.y) / 2;
+  const rect = viewport.getBoundingClientRect();
+  state.camera.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, pinch.startScale * (dist / pinch.startDist)));
+  state.camera.x = pinch.world.x - (midX - rect.left - rect.width / 2) / state.camera.scale;
+  state.camera.y = pinch.world.y - (midY - rect.top - rect.height / 2) / state.camera.scale;
+  applyCamera();
+}
+
+function endPinchPointer(pointerId) {
+  activePointers.delete(pointerId);
+  if (!pinch) return false;
+  if (activePointers.size < 2) {
+    pinch = null;
+    settleContentView();
+  }
+  return true;
+}
 
 viewport.addEventListener("contextmenu", (e) => e.preventDefault());
 
@@ -632,8 +701,26 @@ viewport.addEventListener(
   { passive: false }
 );
 
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (canvasUiTarget(e.target)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size >= 2) {
+      abortCanvasGesture();
+      startPinch();
+      e.preventDefault();
+    }
+  },
+  true
+);
+
 viewport.addEventListener("pointerdown", (e) => {
   if (e.target.closest(".dock, .reader, .brand, .hint")) return;
+  if (pinch || activePointers.size >= 2) {
+    e.preventDefault();
+    return;
+  }
   const bubbleEl = e.target.closest(".bubble");
   if (bubbleEl) {
     const bubble = bubbleById(bubbleEl.dataset.id);
@@ -677,6 +764,13 @@ viewport.addEventListener("pointerdown", (e) => {
 });
 
 window.addEventListener("pointermove", (e) => {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  if (pinch) {
+    movePinch();
+    return;
+  }
   if (drag) {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
@@ -717,8 +811,9 @@ window.addEventListener("pointermove", (e) => {
   }
 });
 
-function cancelPointer() {
+function cancelPointer(e) {
   markDropTarget(false);
+  if (e && endPinchPointer(e.pointerId)) return;
   if (drag) {
     const current = drag;
     drag = null;
@@ -742,6 +837,7 @@ function cancelPointer() {
 
 function endPointer(e) {
   markDropTarget(false);
+  if (endPinchPointer(e.pointerId)) return;
   if (drag) {
     const current = drag;
     drag = null;
@@ -860,6 +956,7 @@ form.addEventListener("submit", async (e) => {
   window.setTimeout(() => {
     keepInView(bubble);
     applyCamera();
+    settleContentView();
   }, 1600);
 });
 
@@ -925,4 +1022,5 @@ function tickMotion(now) {
 
 seed();
 render();
+settleContentView();
 requestAnimationFrame(tickMotion);
