@@ -106,6 +106,10 @@ function contextBubbles() {
   return ids.map(bubbleById);
 }
 
+function contextIds() {
+  return new Set(contextBubbles().map((bubble) => bubble.id));
+}
+
 function overlaps(x, y, r, ignoreId) {
   return state.bubbles.some((b) => {
     if (b.id === ignoreId) return false;
@@ -344,6 +348,7 @@ function renderBubbles() {
     el.style.left = `${bubble.x - radius}px`;
     el.style.top = `${bubble.y - radius}px`;
     if (state.selected.has(bubble.id)) el.classList.add("selected");
+    if (contextIds().has(bubble.id)) el.classList.add("in-context");
     if ((bubble.swell ?? 1) < 0.84) el.classList.add("swelling");
     const rim = document.createElementNS(SVG_NS, "svg");
     rim.classList.add("bubble-rim");
@@ -400,12 +405,24 @@ function renderBubbles() {
       copy.appendChild(p);
     }
     el.appendChild(copy);
+    if (contextIds().has(bubble.id)) {
+      const tag = document.createElement("span");
+      tag.className = "context-tag";
+      tag.textContent = "上下文";
+      el.appendChild(tag);
+    }
     bubblesEl.appendChild(el);
   }
 }
 
 function renderChips() {
   chipsEl.replaceChildren();
+  if (state.context.length) {
+    const heading = document.createElement("span");
+    heading.className = "chips-label";
+    heading.textContent = "下一问带上";
+    chipsEl.appendChild(heading);
+  }
   for (const item of state.context) {
     const bubble = bubbleById(item.id);
     if (!bubble) continue;
@@ -413,7 +430,7 @@ function renderChips() {
     chip.className = `chip ${item.mode === "chain" ? "chain" : ""}`;
     const label =
       item.mode === "chain"
-        ? `${chainOf(item.id)
+        ? `整条 · ${chainOf(item.id)
             .map((id) => bubbleById(id)?.title)
             .filter(Boolean)
             .join(" → ")}`
@@ -426,6 +443,7 @@ function renderChips() {
     close.addEventListener("click", () => {
       state.context = state.context.filter((c) => !(c.id === item.id && c.mode === item.mode));
       renderChips();
+      renderBubbles();
     });
     chip.appendChild(close);
     chipsEl.appendChild(chip);
@@ -468,7 +486,26 @@ function addContext(ids, mode) {
 
 function overDock(sx, sy) {
   const r = dock.getBoundingClientRect();
-  return sx >= r.left && sx <= r.right && sy >= r.top && sy <= r.bottom;
+  const pad = 12;
+  return sx >= r.left - pad && sx <= r.right + pad && sy >= r.top - pad && sy <= r.bottom + pad;
+}
+
+function bubbleOverlapsDock(id) {
+  const el = bubblesEl.querySelector(`[data-id="${id}"]`);
+  if (!el) return false;
+  const bubble = el.getBoundingClientRect();
+  const dockBox = dock.getBoundingClientRect();
+  return bubble.left < dockBox.right && bubble.right > dockBox.left && bubble.top < dockBox.bottom && bubble.bottom > dockBox.top;
+}
+
+function dropReady(sx, sy, ids) {
+  if (overDock(sx, sy)) return true;
+  return ids.some((id) => bubbleOverlapsDock(id));
+}
+
+function markDropTarget(on) {
+  dock.classList.toggle("hot", on);
+  viewport.classList.toggle("dropping", on);
 }
 
 function setNextHint(id, on) {
@@ -572,7 +609,7 @@ viewport.addEventListener("pointerdown", (e) => {
   viewport.setPointerCapture(e.pointerId);
 });
 
-viewport.addEventListener("pointermove", (e) => {
+window.addEventListener("pointermove", (e) => {
   if (drag) {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
@@ -603,9 +640,7 @@ viewport.addEventListener("pointermove", (e) => {
       }
     }
     renderLinks();
-    const hot = overDock(e.clientX, e.clientY);
-    dock.classList.toggle("hot", hot);
-    viewport.classList.toggle("dropping", hot);
+    markDropTarget(dropReady(e.clientX, e.clientY, drag.ids));
     return;
   }
   if (pan) {
@@ -615,9 +650,30 @@ viewport.addEventListener("pointermove", (e) => {
   }
 });
 
+function cancelPointer() {
+  markDropTarget(false);
+  if (drag) {
+    const current = drag;
+    drag = null;
+    setNextHint(current.id, false);
+    for (const id of current.ids) {
+      const bubble = bubbleById(id);
+      if (!bubble) continue;
+      bubble.x = current.origins[id].x;
+      bubble.y = current.origins[id].y;
+      clearHold(bubble);
+    }
+    render();
+    return;
+  }
+  if (pan) {
+    pan = null;
+    viewport.classList.remove("panning");
+  }
+}
+
 function endPointer(e) {
-  dock.classList.remove("hot");
-  viewport.classList.remove("dropping");
+  markDropTarget(false);
   if (drag) {
     const current = drag;
     drag = null;
@@ -641,7 +697,7 @@ function endPointer(e) {
       if (current.button === 0 && bubble) openReader(bubble);
       return;
     }
-    if (overDock(e.clientX, e.clientY)) {
+    if (dropReady(e.clientX, e.clientY, current.ids)) {
       const mode = current.button === 2 ? "chain" : "single";
       const ids = current.button === 2 ? [current.id] : current.ids;
       for (const id of current.ids) {
@@ -649,6 +705,7 @@ function endPointer(e) {
         b.x = current.origins[id].x;
         b.y = current.origins[id].y;
         syncHome(b);
+        clearHold(b);
       }
       addContext(ids, mode);
     } else {
@@ -670,8 +727,8 @@ function endPointer(e) {
   }
 }
 
-viewport.addEventListener("pointerup", endPointer);
-viewport.addEventListener("pointercancel", endPointer);
+window.addEventListener("pointerup", endPointer);
+window.addEventListener("pointercancel", cancelPointer);
 
 reader.addEventListener("click", (e) => {
   if (e.target === reader) closeReader();

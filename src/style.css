@@ -158,6 +158,30 @@ body {
   stroke: rgba(255, 255, 255, 0.5);
 }
 
+.bubble.in-context .rim-outer {
+  stroke: rgba(194, 58, 46, 0.72);
+  stroke-width: 1.8;
+}
+
+.bubble.in-context .rim-inner {
+  stroke: rgba(194, 58, 46, 0.28);
+}
+
+.context-tag {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(194, 58, 46, 0.1);
+  color: #8d2d24;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
 .bubble.selected .rim-outer {
   stroke: var(--cinnabar);
 }
@@ -298,6 +322,13 @@ body {
 
 .chips:not(:empty) {
   margin-bottom: 10px;
+  align-items: center;
+}
+
+.chips-label {
+  color: #8d2d24;
+  font-size: 12px;
+  letter-spacing: 0.06em;
 }
 
 .chip {
@@ -309,7 +340,7 @@ body {
   border: 1px solid rgba(194, 58, 46, 0.28);
   background: var(--cinnabar-soft);
   color: #8d2d24;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .chip.chain {
