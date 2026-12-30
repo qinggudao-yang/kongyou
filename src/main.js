@@ -390,17 +390,20 @@ function renderBubbles() {
     film.setAttribute("cx", "38%");
     film.setAttribute("cy", "32%");
     film.setAttribute("r", "72%");
-    film.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,0.82)"/><stop offset="48%" stop-color="rgba(255,253,248,0.46)"/><stop offset="100%" stop-color="rgba(176,214,224,0.28)"/>`;
+    film.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,0.94)"/><stop offset="42%" stop-color="rgba(255,253,248,0.38)"/><stop offset="78%" stop-color="rgba(186,220,230,0.22)"/><stop offset="100%" stop-color="rgba(120,176,196,0.34)"/>`;
     const shine = document.createElementNS(SVG_NS, "radialGradient");
     shine.id = `shine-${bubble.id}`;
-    shine.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,1)"/><stop offset="55%" stop-color="rgba(255,255,255,0.55)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/>`;
+    shine.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,1)"/><stop offset="42%" stop-color="rgba(255,255,255,0.72)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/>`;
+    const glint = document.createElementNS(SVG_NS, "radialGradient");
+    glint.id = `glint-${bubble.id}`;
+    glint.innerHTML = `<stop offset="0%" stop-color="rgba(255,255,255,1)"/><stop offset="70%" stop-color="rgba(255,255,255,0.35)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/>`;
     const clip = document.createElementNS(SVG_NS, "clipPath");
     clip.id = `clip-${bubble.id}`;
     const clipPath = document.createElementNS(SVG_NS, "path");
     clipPath.classList.add("rim-clip");
     clipPath.setAttribute("d", rimPath(bubble));
     clip.appendChild(clipPath);
-    defs.append(film, shine, clip);
+    defs.append(film, shine, glint, clip);
     const fill = document.createElementNS(SVG_NS, "path");
     fill.classList.add("rim-fill");
     fill.setAttribute("d", rimPath(bubble));
@@ -409,14 +412,18 @@ function renderBubbles() {
     highlight.classList.add("rim-shine");
     highlight.setAttribute("clip-path", `url(#clip-${bubble.id})`);
     highlight.setAttribute("fill", `url(#shine-${bubble.id})`);
+    const spark = document.createElementNS(SVG_NS, "ellipse");
+    spark.classList.add("rim-glint");
+    spark.setAttribute("clip-path", `url(#clip-${bubble.id})`);
+    spark.setAttribute("fill", `url(#glint-${bubble.id})`);
     const outer = document.createElementNS(SVG_NS, "path");
     outer.classList.add("rim-outer");
     outer.setAttribute("d", rimPath(bubble));
     const inner = document.createElementNS(SVG_NS, "path");
     inner.classList.add("rim-inner");
     inner.setAttribute("d", rimPath(bubble, Math.max(4, radius * 0.06)));
-    rim.append(defs, fill, highlight, outer, inner);
-    placeShine(highlight, radius);
+    rim.append(defs, fill, highlight, spark, outer, inner);
+    placeShine(highlight, spark, radius);
     el.appendChild(rim);
     if (bubble.kind !== "ambient") {
       const mark = document.createElement("span");
@@ -967,12 +974,18 @@ window.addEventListener("resize", () => {
   settleContentView();
 });
 
-function placeShine(highlight, radius) {
-  highlight.setAttribute("cx", String(radius * 0.62));
-  highlight.setAttribute("cy", String(radius * 0.46));
-  highlight.setAttribute("rx", String(radius * 0.36));
-  highlight.setAttribute("ry", String(radius * 0.2));
-  highlight.setAttribute("transform", `rotate(-28 ${radius * 0.62} ${radius * 0.46})`);
+function placeShine(highlight, spark, radius) {
+  highlight.setAttribute("cx", String(radius * 0.58));
+  highlight.setAttribute("cy", String(radius * 0.42));
+  highlight.setAttribute("rx", String(radius * 0.28));
+  highlight.setAttribute("ry", String(radius * 0.15));
+  highlight.setAttribute("transform", `rotate(-32 ${radius * 0.58} ${radius * 0.42})`);
+  if (!spark) return;
+  spark.setAttribute("cx", String(radius * 0.5));
+  spark.setAttribute("cy", String(radius * 0.34));
+  spark.setAttribute("rx", String(radius * 0.08));
+  spark.setAttribute("ry", String(radius * 0.045));
+  spark.setAttribute("transform", `rotate(-32 ${radius * 0.5} ${radius * 0.34})`);
 }
 
 function paintMotion() {
@@ -993,11 +1006,12 @@ function paintMotion() {
     const inner = el.querySelector(".rim-inner");
     const clip = el.querySelector(".rim-clip");
     const shine = el.querySelector(".rim-shine");
+    const spark = el.querySelector(".rim-glint");
     if (fill) fill.setAttribute("d", path);
     if (outer) outer.setAttribute("d", path);
     if (inner) inner.setAttribute("d", rimPath(bubble, Math.max(4, radius * 0.06)));
     if (clip) clip.setAttribute("d", path);
-    if (shine) placeShine(shine, radius);
+    if (shine) placeShine(shine, spark, radius);
   }
 }
 

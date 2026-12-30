@@ -1,7 +1,7 @@
 :root {
-  --paper: #f6f3ec;
-  --ink: #2a2723;
-  --mute: #7a746a;
+  --paper: #f8f6f1;
+  --ink: #24211d;
+  --mute: #6d675e;
   --line: rgba(62, 56, 48, 0.16);
   --cinnabar: #c23a2e;
   --cinnabar-soft: rgba(194, 58, 46, 0.12);
@@ -33,7 +33,7 @@ body {
 #viewport {
   cursor: grab;
   background:
-    radial-gradient(ellipse at 50% 36%, #fffdf8 0%, #f6f3ec 58%, #efeae0 100%);
+    radial-gradient(ellipse at 50% 34%, #ffffff 0%, #f8f6f1 56%, #f1eee6 100%);
   overflow: hidden;
   touch-action: none;
 }
@@ -64,7 +64,7 @@ body {
   top: -4000px;
   width: 8000px;
   height: 8000px;
-  background-image: radial-gradient(rgba(90, 82, 70, 0.16) 1px, transparent 1.2px);
+  background-image: radial-gradient(rgba(90, 82, 70, 0.11) 1px, transparent 1.15px);
   background-size: 28px 28px;
   pointer-events: none;
 }
@@ -109,7 +109,7 @@ body {
   height: 100%;
   overflow: visible;
   pointer-events: none;
-  filter: drop-shadow(0 10px 16px rgba(78, 104, 118, 0.1));
+  filter: drop-shadow(0 8px 14px rgba(70, 108, 124, 0.14));
 }
 
 .rim-fill {
@@ -122,14 +122,14 @@ body {
 
 .rim-outer {
   fill: none;
-  stroke: rgba(64, 112, 132, 0.86);
-  stroke-width: 1.9;
+  stroke: rgba(52, 104, 126, 0.92);
+  stroke-width: 1.7;
 }
 
 .rim-inner {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.78);
-  stroke-width: 1.05;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 1.2;
 }
 
 .bubble-copy {
@@ -144,20 +144,23 @@ body {
 }
 
 .bubble.ambient {
-  opacity: 0.58;
-  color: rgba(42, 39, 35, 0.62);
+  color: #2c2925;
 }
 
 .bubble.ambient .rim-fill {
-  opacity: 0.78;
+  opacity: 0.9;
 }
 
 .bubble.ambient .rim-outer {
-  stroke: rgba(86, 124, 142, 0.5);
+  stroke: rgba(62, 108, 128, 0.72);
 }
 
 .bubble.ambient .rim-inner {
-  stroke: rgba(255, 255, 255, 0.5);
+  stroke: rgba(255, 255, 255, 0.78);
+}
+
+.bubble.ambient .rim-shine {
+  opacity: 0.82;
 }
 
 .bubble.in-context .rim-outer {
@@ -240,7 +243,7 @@ body {
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
-  color: #5c564e;
+  color: #3a3530;
   display: -webkit-box;
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
@@ -248,9 +251,10 @@ body {
 }
 
 .bubble.ambient h3 {
-  font-size: 15px;
+  font-size: 16px;
   margin: 0;
-  font-weight: 400;
+  font-weight: 500;
+  color: #2a2723;
 }
 
 .brand {
