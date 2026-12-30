@@ -122,10 +122,40 @@ function overlaps(x, y, r, ignoreId) {
 
 function inSafeView(x, y, r) {
   const rect = viewport.getBoundingClientRect();
+  const screenR = r * state.camera.scale;
   const sx = (x - state.camera.x) * state.camera.scale + rect.width / 2;
   const sy = (y - state.camera.y) * state.camera.scale + rect.height / 2;
   const dockTop = dock.getBoundingClientRect().top;
-  return sx > r + 28 && sx < rect.width - r - 28 && sy > r + 78 && sy < dockTop - r - 18;
+  return sx > screenR + 16 && sx < rect.width - screenR - 16 && sy > screenR + 64 && sy < dockTop - screenR - 12;
+}
+
+function contentNodes() {
+  return state.bubbles.filter((bubble) => bubble.kind !== "ambient");
+}
+
+function contentClipped() {
+  return contentNodes().some((bubble) => {
+    const radius = currentRadius(bubble);
+    return !inSafeView(bubble.x, bubble.y, radius);
+  });
+}
+
+let settleTimer = 0;
+
+function settleContentView() {
+  if (drag || pan || !reader.hidden) {
+    window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(settleContentView, 240);
+    return;
+  }
+  if (!contentClipped()) return;
+  fitNodes(contentNodes());
+  applyCamera();
+}
+
+function scheduleContentView(delay = 180) {
+  window.clearTimeout(settleTimer);
+  settleTimer = window.setTimeout(settleContentView, delay);
 }
 
 function placeNear(sources, r) {
@@ -190,18 +220,7 @@ function fanChildren(parentId) {
 }
 
 function refitClipped() {
-  if (drag || pan || !reader.hidden) {
-    window.setTimeout(refitClipped, 240);
-    return;
-  }
-  const nodes = state.bubbles.filter((bubble) => bubble.kind !== "ambient");
-  const clipped = nodes.some((bubble) => {
-    const radius = currentRadius(bubble);
-    return !inSafeView(bubble.x, bubble.y, radius) || !inSafeView(bubble.hx ?? bubble.x, bubble.hy ?? bubble.y, radius);
-  });
-  if (!clipped) return;
-  fitNodes(nodes);
-  applyCamera();
+  settleContentView();
 }
 
 function fitNodes(nodes) {
@@ -608,6 +627,7 @@ viewport.addEventListener(
     state.camera.x += before.x - after.x;
     state.camera.y += before.y - after.y;
     applyCamera();
+    scheduleContentView();
   },
   { passive: false }
 );
@@ -716,6 +736,7 @@ function cancelPointer() {
   if (pan) {
     pan = null;
     viewport.classList.remove("panning");
+    settleContentView();
   }
 }
 
@@ -771,6 +792,7 @@ function endPointer(e) {
   if (pan) {
     pan = null;
     viewport.classList.remove("panning");
+    settleContentView();
   }
 }
 
@@ -841,7 +863,10 @@ form.addEventListener("submit", async (e) => {
   }, 1600);
 });
 
-window.addEventListener("resize", applyCamera);
+window.addEventListener("resize", () => {
+  applyCamera();
+  settleContentView();
+});
 
 function placeShine(highlight, radius) {
   highlight.setAttribute("cx", String(radius * 0.62));
